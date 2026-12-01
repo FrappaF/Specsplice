@@ -16,21 +16,24 @@ export function compactDiagramReply(context, value) {
 	const focus = refs.length ? refs : context.responsibilities.map(item => item.ref);
 	const first = { ...result.overview, kind: 'structure', feature: null, focus: (focus.length ? focus : [context.required[0]?.ref ?? 'u0']).slice(0, 24) };
 	const plan = [first, ...result.diagrams.filter(item => item.nodes.length > 1 || item.relations.length).map(({ nodes, relations, ...item }) => ({ ...item, focus: nodes.slice(0, 24) }))];
-	// These simulated providers author a small, source-anchored runtime explicitly. Historical recordings never use this adapter.
-	if (context.step === 'project' || context.step === 'overview') {
-		const source = (context.sourceCatalog?.[0] ?? context.required[0]).ref;
-		const feature = result.features[0]?.key ?? context.features[0]?.key;
-		result.concepts.push(...[
-			{ key: 'fixture-system', kind: 'system', name: 'Fixture System', parent: null },
-			{ key: 'fixture-container', kind: 'container', name: 'Fixture Runtime', parent: 'c:fixture-system' },
-			{ key: 'fixture-component', kind: 'component', name: 'Fixture Module', parent: 'c:fixture-container' }
-		].map(item => ({ ...item, feature, description: 'Authored runtime boundary for the simulated test provider.', source })));
-		plan.push(
-			{ key: 'fixture-containers', name: 'Fixture Containers', kind: 'c4Container', feature: null, intent: 'Authored runtime container boundary', focus: ['c:fixture-system', 'c:fixture-container'] },
-			{ key: 'fixture-components', name: 'Fixture Components', kind: 'c4Component', feature: null, intent: 'Authored internal runtime responsibility', focus: ['c:fixture-container', 'c:fixture-component'] }
-		);
-	}
-	return { notation: { elements: [], relations: [] }, ...result, diagrams: [], plan };
+	const planned = { notation: { elements: [], relations: [] }, ...result, diagrams: [], plan };
+	return context.step === 'project' || context.step === 'overview' ? withFixtureC4Scaffold(context, planned) : planned;
+}
+
+/** Explicit authored addition for simulated providers; recorded provider output remains unchanged on disk. */
+export function withFixtureC4Scaffold(context, value) {
+	if (value.plan.some(item => item.key === 'fixture-containers')) { return value; }
+	const source = context.sourceCatalog?.[0]?.ref ?? context.required?.[0]?.ref ?? context.units[0][0];
+	const feature = value.features[0]?.key ?? context.features?.[0]?.key;
+	const concepts = [
+		{ key: 'fixture-system', kind: 'system', name: 'Fixture System', parent: null },
+		{ key: 'fixture-container', kind: 'container', name: 'Fixture Runtime', parent: 'c:fixture-system' },
+		{ key: 'fixture-component', kind: 'component', name: 'Fixture Module', parent: 'c:fixture-container' }
+	].map(item => ({ ...item, feature, description: 'Authored runtime boundary for the simulated test provider.', source }));
+	return { ...value, concepts: [...value.concepts, ...concepts], plan: [...value.plan,
+		{ key: 'fixture-containers', name: 'Fixture Containers', kind: 'c4Container', feature: null, intent: 'Authored runtime container boundary', focus: ['c:fixture-system', 'c:fixture-container'] },
+		{ key: 'fixture-components', name: 'Fixture Components', kind: 'c4Component', feature: null, intent: 'Authored internal runtime responsibility', focus: ['c:fixture-container', 'c:fixture-component'] }
+	] };
 }
 
 export const isFixtureArchitectureElement = element => ['Fixture System', 'Fixture Runtime', 'Fixture Module'].includes(element.name);
