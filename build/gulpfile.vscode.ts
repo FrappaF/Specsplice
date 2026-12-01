@@ -67,7 +67,7 @@ const sourceMappingURLBase = `https://main.vscode-cdn.net/sourcemaps/${commit}`;
 const isCI = !!process.env['CI'] || !!process.env['BUILD_ARTIFACTSTAGINGDIRECTORY'] || !!process.env['GITHUB_WORKSPACE'];
 const useCdnSourceMapsForPackagingTasks = isCI;
 const excludeSourceMaps = '!**/*.{js,mjs,cjs,css,ts,mts,cts}.map';
-const omitCopilotFromRelease = process.env['ORDITO_RELEASE_WITHOUT_COPILOT'] === '1';
+const omitCopilotFromRelease = (process.env['SPECSPLICE_RELEASE_WITHOUT_COPILOT'] ?? process.env['ORDITO_RELEASE_WITHOUT_COPILOT']) === '1';
 
 const coreCIOutBuildTask = task.series(
 	checkApiProposalNamesTask,

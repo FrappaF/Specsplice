@@ -6,9 +6,9 @@ import { existsSync } from 'fs';
 export const dirs = [
 	'',
 	'build',
-	'ordito/runtime',
-	'ordito/code-import',
-	'ordito/ai',
+	'specsplice/runtime',
+	'specsplice/code-import',
+	'specsplice/ai',
 	'build/rspack',
 	'build/vite',
 	'extensions',

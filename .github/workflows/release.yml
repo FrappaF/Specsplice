@@ -5,7 +5,7 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - 'product.json'
-      - 'ordito/scripts/smoke/**'
+      - 'specsplice/scripts/smoke/**'
   push:
     tags: ['v*']
   workflow_dispatch:
@@ -73,10 +73,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libx11-dev libxkbfile-dev libkrb5-dev libsecret-1-dev libgtk-3-dev libgbm-dev libnss3 libasound2-dev xvfb xauth
       - name: Install locked dependencies
-        run: npm run ordito:setup -- --install-only
+        run: npm run specsplice:setup -- --install-only
       - name: Build distributable
         env:
-          ORDITO_RELEASE_WITHOUT_COPILOT: '1'
+          SPECSPLICE_RELEASE_WITHOUT_COPILOT: '1'
         run: npm run gulp -- "vscode-$PLATFORM-$ARCH-min"
       - name: Archive and verify macOS app
         if: runner.os == 'macOS'
@@ -98,8 +98,8 @@ jobs:
             mac_arch=x86_64
           fi
           lipo "$app/Contents/MacOS/Specsplice" -verify_arch "$mac_arch"
-          echo "ORDITO_APP_ROOT=$app/Contents/Resources/app" >> "$GITHUB_ENV"
-          echo "ORDITO_ELECTRON_PATH=$app/Contents/MacOS/Specsplice" >> "$GITHUB_ENV"
+          echo "SPECSPLICE_APP_ROOT=$app/Contents/Resources/app" >> "$GITHUB_ENV"
+          echo "SPECSPLICE_ELECTRON_PATH=$app/Contents/MacOS/Specsplice" >> "$GITHUB_ENV"
       - name: Archive and verify Linux app
         if: runner.os == 'Linux'
         shell: bash
@@ -112,8 +112,8 @@ jobs:
           test -s "$RUNNER_TEMP/specsplice-extracted/Specsplice/LICENSE.electron.txt"
           test -x "$RUNNER_TEMP/specsplice-extracted/Specsplice/specsplice"
           cmp resources/linux/code.png "$RUNNER_TEMP/specsplice-extracted/Specsplice/resources/app/resources/linux/code.png"
-          echo "ORDITO_APP_ROOT=$RUNNER_TEMP/specsplice-extracted/Specsplice/resources/app" >> "$GITHUB_ENV"
-          echo "ORDITO_ELECTRON_PATH=$RUNNER_TEMP/specsplice-extracted/Specsplice/specsplice" >> "$GITHUB_ENV"
+          echo "SPECSPLICE_APP_ROOT=$RUNNER_TEMP/specsplice-extracted/Specsplice/resources/app" >> "$GITHUB_ENV"
+          echo "SPECSPLICE_ELECTRON_PATH=$RUNNER_TEMP/specsplice-extracted/Specsplice/specsplice" >> "$GITHUB_ENV"
       - name: Verify the extracted release profile
         shell: bash
         run: |
@@ -122,7 +122,7 @@ jobs:
           const fs = require('node:fs');
           const path = require('node:path');
           const asar = require('asar');
-          const app = process.env.ORDITO_APP_ROOT;
+          const app = process.env.SPECSPLICE_APP_ROOT;
           const product = JSON.parse(fs.readFileSync(path.join(app, 'product.json'), 'utf8'));
           assert.equal(product.nameLong, 'Specsplice');
           assert.equal(product.nameShort, 'Specsplice');
@@ -153,8 +153,8 @@ jobs:
           if [[ "$PLATFORM" == linux ]]; then
             launcher=(xvfb-run -a)
           fi
-          "${launcher[@]}" node ordito/scripts/smoke-desktop.mjs --packaged --native-only
-          "${launcher[@]}" node ordito/scripts/smoke-desktop.mjs --packaged --code-only
+          "${launcher[@]}" node specsplice/scripts/smoke-desktop.mjs --packaged --native-only
+          "${launcher[@]}" node specsplice/scripts/smoke-desktop.mjs --packaged --code-only
       - uses: actions/upload-artifact@v7
         with:
           name: specsplice-${{ matrix.platform }}-${{ matrix.arch }}
@@ -166,7 +166,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: release-smoke-${{ matrix.platform }}-${{ matrix.arch }}
-          path: .build/ordito-smoke
+          path: .build/specsplice-smoke
           if-no-files-found: ignore
           retention-days: 3
 
@@ -204,7 +204,7 @@ jobs:
           - **Linux x86-64:** Extract the `.tar.gz` archive and run `Specsplice/specsplice`. On systems that restrict unprivileged user namespaces, the portable app needs a host policy that permits the Electron sandbox.
           - **AI workflows:** Install and authenticate the official CLI you want to use, then connect it in **AI Settings**. The archives omit the GitHub Copilot extension and SDK. [Codex CLI](https://developers.openai.com/codex/cli) · [Claude Code](https://code.claude.com/docs/en/quickstart)
 
-          `SHA256SUMS` contains the checksums for all three archives. See the [user guide](https://github.com/FrappaF/Specsplice/blob/main/ordito/docs/user-guide/README.md) for example projects and a guided tour.
+          `SHA256SUMS` contains the checksums for all three archives. See the [user guide](https://github.com/FrappaF/Specsplice/blob/main/specsplice/docs/user-guide/README.md) for example projects and a guided tour.
           EOF
           if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft); then
             if [[ "$draft" == false ]]; then

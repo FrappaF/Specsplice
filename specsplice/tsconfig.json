@@ -1,0 +1,12 @@
+{
+	"extends": "../src/tsconfig.json",
+	"include": ["../src/typings", "../src/vs/monaco.d.ts", "../src/vs/workbench/contrib/debug/common/debugProtocol.d.ts", "../src/vs/workbench/contrib/specsplice/**/*.ts"],
+	"exclude": ["../src/vs/workbench/contrib/specsplice/node/**", "../src/vs/workbench/contrib/specsplice/test/node/**"],
+	"compilerOptions": {
+		"types": ["@webgpu/types", "mocha", "node/assert", "semver", "sinon", "trusted-types", "winreg", "wicg-file-system-access"],
+		"rootDir": "../src",
+		"noEmit": true,
+		"incremental": true,
+		"tsBuildInfoFile": "../.build/specsplice.typecheck.tsbuildinfo"
+	}
+}

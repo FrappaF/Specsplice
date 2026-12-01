@@ -4,16 +4,16 @@ on:
     branches: [main]
     paths-ignore:
       - '**/*.md'
-      - 'ordito/docs/**'
+      - 'specsplice/docs/**'
   pull_request:
     paths-ignore:
       - '**/*.md'
-      - 'ordito/docs/**'
+      - 'specsplice/docs/**'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: ordito-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: specsplice-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   check:
@@ -26,16 +26,16 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: |
-            ordito/runtime/package-lock.json
-            ordito/code-import/package-lock.json
-            ordito/ai/package-lock.json
-      - run: npm run ordito:setup:test
-      - run: npm --prefix ordito/prototype run check
-      - run: npm --prefix ordito/prototype test
-      - run: npm --prefix ordito/runtime ci --ignore-scripts
-      - run: npm --prefix ordito/code-import ci --ignore-scripts
-      - run: npm --prefix ordito/ai ci --ignore-scripts
-      - run: node --test "ordito/test/*.test.{mjs,ts}"
+            specsplice/runtime/package-lock.json
+            specsplice/code-import/package-lock.json
+            specsplice/ai/package-lock.json
+      - run: npm run specsplice:setup:test
+      - run: npm --prefix specsplice/prototype run check
+      - run: npm --prefix specsplice/prototype test
+      - run: npm --prefix specsplice/runtime ci --ignore-scripts
+      - run: npm --prefix specsplice/code-import ci --ignore-scripts
+      - run: npm --prefix specsplice/ai ci --ignore-scripts
+      - run: node --test "specsplice/test/*.test.{mjs,ts}"
   code-import:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -46,15 +46,15 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: |
-            ordito/runtime/package-lock.json
-            ordito/code-import/package-lock.json
-            ordito/ai/package-lock.json
-      - run: npm --prefix ordito/runtime ci --ignore-scripts
-      - run: npm --prefix ordito/code-import ci --ignore-scripts
-      - run: npm --prefix ordito/ai ci --ignore-scripts
-      - run: npm --prefix ordito/runtime run check
-      - run: npm --prefix ordito/runtime test
-      - run: npm --prefix ordito/code-import run check
-      - run: npm --prefix ordito/code-import test
-      - run: npm --prefix ordito/ai run check
-      - run: npm --prefix ordito/ai test
+            specsplice/runtime/package-lock.json
+            specsplice/code-import/package-lock.json
+            specsplice/ai/package-lock.json
+      - run: npm --prefix specsplice/runtime ci --ignore-scripts
+      - run: npm --prefix specsplice/code-import ci --ignore-scripts
+      - run: npm --prefix specsplice/ai ci --ignore-scripts
+      - run: npm --prefix specsplice/runtime run check
+      - run: npm --prefix specsplice/runtime test
+      - run: npm --prefix specsplice/code-import run check
+      - run: npm --prefix specsplice/code-import test
+      - run: npm --prefix specsplice/ai run check
+      - run: npm --prefix specsplice/ai test

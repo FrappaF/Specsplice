@@ -1,0 +1,22 @@
+{
+	"name": "specsplice-runtime",
+	"version": "0.0.1",
+	"private": true,
+	"type": "module",
+	"engines": {
+		"node": ">=24.22.1 <25"
+	},
+	"scripts": {
+		"check": "tsc --project tsconfig.json",
+		"test": "node --test --test-isolation=none test/*.test.mjs test/*.test.ts"
+	},
+	"dependencies": {
+		"ajv": "8.17.1",
+		"proper-lockfile": "4.1.2"
+	},
+	"devDependencies": {
+		"@types/node": "24.10.1",
+		"@types/proper-lockfile": "4.1.4",
+		"typescript": "6.0.2"
+	}
+}

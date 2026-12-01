@@ -1,0 +1,658 @@
+.specsplice-explore {
+	box-sizing: border-box;
+	inline-size: 100%;
+	max-inline-size: 58rem;
+	margin-inline: auto;
+	padding-block: var(--vscode-spacing-size240);
+	display: grid;
+	gap: var(--vscode-spacing-size80);
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-explore .specsplice-explore-header,
+.specsplice-explore .specsplice-explore-identity,
+.specsplice-explore .specsplice-explore-stage,
+.specsplice-explore .specsplice-explore-stage-main,
+.specsplice-explore .specsplice-explore-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size160);
+	min-width: 0;
+}
+
+.specsplice-explore .specsplice-explore-header,
+.specsplice-explore .specsplice-explore-stage {
+	justify-content: space-between;
+	flex-wrap: wrap;
+}
+
+.specsplice-explore .specsplice-explore-header,
+.specsplice-explore .specsplice-explore-title {
+	margin-block: 0 var(--vscode-spacing-size120);
+}
+
+.specsplice-explore .specsplice-explore-project-icon,
+.specsplice-explore .specsplice-explore-stage-icon {
+	display: grid;
+	place-items: center;
+	flex: none;
+	inline-size: var(--vscode-spacing-size400);
+	block-size: var(--vscode-spacing-size400);
+	border-radius: var(--vscode-cornerRadius-medium);
+	color: var(--vscode-textLink-foreground);
+	background: color-mix(in srgb, currentColor 11%, transparent);
+	border: var(--vscode-strokeThickness) solid color-mix(in srgb, currentColor 24%, transparent);
+}
+
+.specsplice-explore .specsplice-explore-stage-icon {
+	color: var(--vscode-textLink-foreground);
+}
+
+.specsplice-explore .specsplice-explore-stage-icon > .codicon,
+.specsplice-explore .specsplice-explore-project-icon > .codicon {
+	font-size: var(--vscode-spacing-size200);
+}
+
+.specsplice-explore .specsplice-explore-heading h1,
+.specsplice-explore .specsplice-explore-live h2,
+.specsplice-explore .specsplice-explore-live h3 {
+	margin: 0;
+}
+
+.specsplice-explore .specsplice-explore-live h3 {
+	font-size: var(--vscode-fontSize-heading2);
+}
+
+.specsplice-explore p {
+	margin: 0;
+	line-height: 1.5;
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-explore .specsplice-explore-heading p,
+.specsplice-explore .specsplice-explore-live p {
+	margin-block-start: var(--vscode-spacing-size40);
+}
+
+.specsplice-explore .specsplice-explore-card {
+	border: var(--vscode-strokeThickness) solid var(--vscode-editorWidget-border, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-large);
+	background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+}
+
+.specsplice-explore .specsplice-explore-steps {
+	margin: 0;
+	padding: var(--vscode-spacing-size120) var(--vscode-spacing-size160);
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: var(--vscode-spacing-size80);
+	list-style: none;
+	border-block-end: var(--vscode-strokeThickness) solid var(--vscode-editorWidget-border, var(--vscode-panel-border));
+}
+
+.specsplice-explore.specsplice-code-update .specsplice-explore-steps {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.specsplice-explore .specsplice-code-update-summary {
+	white-space: pre-wrap;
+	color: var(--vscode-editor-foreground);
+}
+
+.specsplice-explore .specsplice-code-update-values {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+	gap: var(--vscode-spacing-size120);
+	margin: var(--vscode-spacing-size40) 0 var(--vscode-spacing-size120);
+}
+
+.specsplice-explore .specsplice-code-update-values dt {
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-explore .specsplice-code-update-values dd {
+	margin: var(--vscode-spacing-size40) 0 0;
+	white-space: pre-wrap;
+}
+
+.specsplice-explore .specsplice-explore-steps > li {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	min-width: 0;
+	border: var(--vscode-strokeThickness) solid transparent;
+	border-radius: var(--vscode-cornerRadius-small);
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size80);
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-explore .specsplice-explore-step-label {
+	font-size: var(--vscode-fontSize-body1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-explore .specsplice-explore-step-icon {
+	display: grid;
+	place-items: center;
+	flex: none;
+	inline-size: var(--vscode-spacing-size240);
+	block-size: var(--vscode-spacing-size240);
+	border: var(--vscode-strokeThickness) solid var(--vscode-editorWidget-border, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-circle);
+}
+
+.specsplice-explore .specsplice-explore-steps > li[data-state="complete"] {
+	color: var(--vscode-editor-foreground);
+}
+
+.specsplice-explore .specsplice-explore-steps > li[data-state="complete"] .specsplice-explore-step-icon {
+	color: var(--vscode-testing-iconPassed, var(--vscode-charts-green));
+	background: color-mix(in srgb, currentColor 12%, transparent);
+	border-color: color-mix(in srgb, currentColor 32%, transparent);
+}
+
+.specsplice-explore .specsplice-explore-steps > li[aria-current="step"] {
+	color: var(--vscode-editor-foreground);
+	border-color: color-mix(in srgb, var(--vscode-progressBar-background) 48%, var(--vscode-editorWidget-border, var(--vscode-panel-border)));
+	background: color-mix(in srgb, var(--vscode-progressBar-background) 12%, transparent);
+}
+
+.specsplice-explore .specsplice-explore-steps > li[aria-current="step"] .specsplice-explore-step-icon {
+	color: var(--vscode-textLink-foreground);
+	border-color: transparent;
+}
+
+.specsplice-explore .specsplice-explore-stage {
+	padding: var(--vscode-spacing-size240);
+}
+
+.specsplice-explore .specsplice-explore-stage-main {
+	align-items: flex-start;
+	flex: 1 1 19rem;
+}
+
+.specsplice-explore .specsplice-explore-stage-copy {
+	min-inline-size: 0;
+}
+
+.specsplice-shell .specsplice-explore .specsplice-explore-button {
+	display: inline-flex;
+	gap: var(--vscode-spacing-size60);
+	align-items: center;
+	min-height: var(--vscode-spacing-size320);
+	margin: 0;
+}
+
+.specsplice-shell .specsplice-explore .specsplice-explore-button.specsplice-primary-action {
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-shell .specsplice-explore .specsplice-explore-button:not(.specsplice-primary-action) {
+	border-color: var(--vscode-contrastBorder, var(--vscode-editorWidget-border, var(--vscode-panel-border)));
+}
+
+.specsplice-explore .specsplice-explore-actions {
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size80);
+}
+
+.specsplice-explore .specsplice-explore-actions:empty {
+	display: none;
+}
+
+.specsplice-explore .specsplice-explore-stage-icon-running {
+	animation: specsplice-explore-pulse 2.5s ease-in-out infinite;
+}
+
+.specsplice-explore .specsplice-explore-now {
+	display: flex;
+	align-items: baseline;
+	gap: var(--vscode-spacing-size60);
+	font-size: var(--vscode-fontSize-body2);
+}
+
+.specsplice-explore .specsplice-explore-now > .codicon {
+	color: var(--vscode-textLink-foreground);
+	font-size: var(--vscode-codiconFontSize-compact);
+}
+
+.specsplice-explore .specsplice-explore-progress {
+	display: block;
+	appearance: none;
+	box-sizing: border-box;
+	inline-size: calc(100% - 2 * var(--vscode-spacing-size240));
+	block-size: var(--vscode-spacing-size40);
+	border: 0;
+	border-radius: var(--vscode-cornerRadius-circle);
+	margin: 0 var(--vscode-spacing-size240) var(--vscode-spacing-size160);
+	overflow: hidden;
+	background: color-mix(in srgb, var(--vscode-progressBar-background) 16%, var(--vscode-editorWidget-border, var(--vscode-panel-border)));
+}
+
+.specsplice-explore .specsplice-explore-progress::-webkit-progress-bar {
+	background: transparent;
+}
+
+.specsplice-explore .specsplice-explore-progress::-webkit-progress-value {
+	background: var(--vscode-progressBar-background);
+	border-radius: inherit;
+}
+
+.specsplice-explore .specsplice-explore-progress:indeterminate {
+	background-image: linear-gradient(90deg, transparent, var(--vscode-progressBar-background), transparent);
+	background-size: 44% 100%;
+	background-position: 50% 0;
+	background-repeat: no-repeat;
+	animation: specsplice-explore-activity 2.5s ease-in-out infinite alternate;
+}
+
+.specsplice-explore .specsplice-explore-progress-label {
+	margin: calc(-1 * var(--vscode-spacing-size80)) var(--vscode-spacing-size240) var(--vscode-spacing-size120);
+	font-size: var(--vscode-fontSize-body2);
+	font-variant-numeric: tabular-nums;
+}
+
+.specsplice-explore .specsplice-explore-details {
+	overflow: visible;
+	margin: 0;
+	min-inline-size: 0;
+	border: var(--vscode-strokeThickness) solid var(--vscode-editorWidget-border, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-medium);
+}
+
+.specsplice-shell .specsplice-explore .specsplice-explore-details > summary {
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	inline-size: 100%;
+	min-height: var(--vscode-spacing-size400);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size160);
+	margin: 0;
+	background: transparent;
+	color: var(--vscode-editor-foreground);
+	list-style: none;
+}
+
+.specsplice-shell .specsplice-explore .specsplice-explore-details > summary::-webkit-details-marker {
+	display: none;
+}
+
+.specsplice-shell .specsplice-explore .specsplice-explore-details > summary:hover {
+	background: var(--vscode-list-hoverBackground);
+}
+
+.specsplice-explore .specsplice-explore-details > summary > .codicon {
+	flex: none;
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-explore .specsplice-explore-details[open] > summary > .codicon-chevron-right {
+	transform: rotate(90deg);
+}
+
+.specsplice-explore .specsplice-explore-detail-label {
+	flex: 1;
+	min-width: 0;
+}
+
+.specsplice-explore .specsplice-explore-detail-meta {
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-body2);
+	font-variant-numeric: tabular-nums;
+	text-align: end;
+}
+
+.specsplice-shell .specsplice-explore .specsplice-explore-details[open] > .specsplice-options-content {
+	display: grid;
+	gap: var(--vscode-spacing-size80);
+	background: transparent;
+	border-block-start: var(--vscode-strokeThickness) solid var(--vscode-editorWidget-border, var(--vscode-panel-border));
+	max-height: none;
+	overflow: visible;
+	padding: var(--vscode-spacing-size120) var(--vscode-spacing-size160);
+}
+
+.specsplice-explore .specsplice-explore-button {
+	justify-self: start;
+}
+
+.specsplice-explore .specsplice-explore-log,
+.specsplice-explore .specsplice-explore-views {
+	display: grid;
+	gap: var(--vscode-spacing-size80);
+	min-inline-size: 0;
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.specsplice-explore .specsplice-explore-log > li {
+	display: flex;
+	align-items: baseline;
+	gap: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+	background: var(--vscode-sideBar-background, var(--vscode-editorWidget-background, var(--vscode-editor-background)));
+	border-radius: var(--vscode-cornerRadius-small);
+}
+
+.specsplice-explore .specsplice-explore-log {
+	max-block-size: 14rem;
+	overflow-y: auto;
+}
+
+.specsplice-explore .specsplice-explore-log:focus-visible {
+	outline: var(--vscode-strokeThickness) solid var(--vscode-focusBorder);
+	outline-offset: var(--vscode-strokeThickness);
+}
+
+.specsplice-explore .specsplice-explore-log strong,
+.specsplice-explore .specsplice-explore-log code {
+	display: block;
+}
+
+.specsplice-explore .specsplice-explore-log code,
+.specsplice-explore .specsplice-explore-log .codicon {
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-explore .specsplice-explore-log code {
+	font-size: var(--vscode-fontSize-body2);
+}
+
+.specsplice-explore .specsplice-explore-usage {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+	gap: var(--vscode-spacing-size80);
+	margin: 0;
+}
+
+.specsplice-explore .specsplice-explore-usage > div,
+.specsplice-explore .specsplice-explore-views > li {
+	border: var(--vscode-strokeThickness) solid var(--vscode-editorWidget-border, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-small);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+}
+
+.specsplice-explore .specsplice-explore-usage dt {
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-body2);
+}
+
+.specsplice-explore .specsplice-explore-usage dd {
+	font-size: var(--vscode-fontSize-heading2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	font-variant-numeric: tabular-nums;
+	margin: var(--vscode-spacing-size40) 0 0;
+}
+
+.specsplice-explore .specsplice-explore-plan-group {
+	display: grid;
+	gap: var(--vscode-spacing-size80);
+}
+
+.specsplice-explore .specsplice-explore-plan-group h3 {
+	margin: 0;
+}
+
+.specsplice-explore .specsplice-explore-view {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--vscode-spacing-size80);
+	min-inline-size: 0;
+}
+
+.specsplice-explore .specsplice-explore-view > small {
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-body2);
+}
+
+.specsplice-explore .specsplice-explore-tag {
+	color: var(--vscode-descriptionForeground);
+	background: color-mix(in srgb, currentColor 11%, transparent);
+	border-radius: var(--vscode-cornerRadius-small);
+	padding: var(--vscode-spacing-size20) var(--vscode-spacing-size60);
+	margin-inline-start: auto;
+	font-size: var(--vscode-fontSize-body2);
+}
+
+.specsplice-explore .specsplice-explore-tag[data-tone="active"] {
+	color: var(--vscode-textLink-foreground);
+}
+
+.specsplice-explore [data-tone="attention"] > .specsplice-explore-stage-main .specsplice-explore-stage-icon,
+.specsplice-explore .specsplice-explore-tag[data-tone="attention"] {
+	color: var(--vscode-editorWarning-foreground);
+}
+
+.specsplice-explore [data-tone="success"] > .specsplice-explore-stage-main .specsplice-explore-stage-icon,
+.specsplice-explore .specsplice-explore-tag[data-tone="success"] {
+	color: var(--vscode-testing-iconPassed, var(--vscode-charts-green));
+}
+
+.specsplice-explore .specsplice-explore-notice {
+	color: var(--vscode-editorWarning-foreground);
+}
+
+.specsplice-explore .specsplice-explore-stage-copy > .specsplice-explore-notice {
+	margin-block-start: var(--vscode-spacing-size80);
+}
+
+.specsplice-shell .specsplice-explore.specsplice-feature-code-review {
+	max-inline-size: 58rem;
+	gap: var(--vscode-spacing-size160);
+	padding: var(--vscode-spacing-size80);
+	border: 0;
+}
+
+.specsplice-feature-code-review > .specsplice-explore-header,
+.specsplice-feature-code-review > .specsplice-explore-card {
+	flex-shrink: 0;
+}
+
+.specsplice-explore.specsplice-feature-code-review > .specsplice-explore-header {
+	margin: 0;
+}
+
+.specsplice-feature-code-review .specsplice-feature-code-context {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+	gap: var(--vscode-spacing-size120) var(--vscode-spacing-size240);
+	margin: 0;
+}
+
+.specsplice-feature-code-review .specsplice-feature-code-target {
+	grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+	padding: var(--vscode-spacing-size120) var(--vscode-spacing-size240);
+	border-block-start: var(--vscode-strokeThickness) solid var(--vscode-editorWidget-border, var(--vscode-panel-border));
+}
+
+.specsplice-feature-code-target > :only-child {
+	grid-column: 1 / -1;
+}
+
+.specsplice-feature-code-context dt,
+.specsplice-feature-code-block h4 {
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-body2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-feature-code-context dd {
+	margin: var(--vscode-spacing-size40) 0 0;
+}
+
+.specsplice-feature-code-context dd ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.specsplice-feature-code-evidence,
+.specsplice-feature-code-group,
+.specsplice-feature-code-block {
+	display: grid;
+	align-content: start;
+	min-inline-size: 0;
+}
+
+.specsplice-feature-code-review .specsplice-feature-code-evidence {
+	gap: var(--vscode-spacing-size160);
+	padding-inline-end: 0;
+}
+
+.specsplice-feature-code-group {
+	gap: var(--vscode-spacing-size120);
+	padding: var(--vscode-spacing-size160);
+}
+
+.specsplice-feature-code-group h3 {
+	display: flex;
+	align-items: baseline;
+	gap: var(--vscode-spacing-size80);
+	margin: 0;
+	font-size: var(--vscode-fontSize-heading3);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-feature-code-group h3 > .codicon {
+	color: var(--vscode-textLink-foreground);
+}
+
+.specsplice-feature-code-block {
+	gap: var(--vscode-spacing-size60);
+}
+
+.specsplice-feature-code-block h4,
+.specsplice-feature-code-notes {
+	margin: 0;
+}
+
+.specsplice-feature-code-notes {
+	padding-inline-start: var(--vscode-spacing-size160);
+}
+
+.specsplice-explore .specsplice-feature-code-files > li {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vscode-spacing-size80);
+	padding-block: var(--vscode-spacing-size60);
+}
+
+.specsplice-feature-code-file-name {
+	display: flex;
+	flex: 1 1 13rem;
+	align-items: baseline;
+	gap: var(--vscode-spacing-size80);
+	min-inline-size: 0;
+}
+
+.specsplice-feature-code-file-name > .codicon {
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-feature-code-review code,
+.specsplice-feature-code-review pre {
+	font-family: var(--monaco-monospace-font, monospace);
+}
+
+.specsplice-feature-code-file-name code {
+	min-inline-size: 0;
+}
+
+.specsplice-explore .specsplice-feature-code-file-name > .specsplice-explore-tag {
+	flex-shrink: 0;
+	max-inline-size: 40%;
+	margin-inline-start: 0;
+}
+
+.specsplice-explore .specsplice-feature-code-cases .specsplice-explore-tag[data-tone="success"] {
+	color: var(--vscode-editor-foreground);
+	background: color-mix(in srgb, var(--vscode-testing-iconPassed, var(--vscode-charts-green)) 16%, transparent);
+}
+
+.specsplice-explore .specsplice-feature-code-cases .specsplice-explore-tag[data-tone="attention"] {
+	color: var(--vscode-editor-foreground);
+	background: color-mix(in srgb, var(--vscode-editorWarning-foreground) 16%, transparent);
+}
+
+.specsplice-feature-code-cases li > p {
+	margin-block-start: var(--vscode-spacing-size40);
+}
+
+.specsplice-shell .specsplice-feature-code-output > summary:focus-visible {
+	outline-offset: -2px;
+}
+
+.specsplice-feature-code-output pre {
+	margin: 0;
+}
+
+@keyframes specsplice-explore-activity {
+	from { background-position: -65% 0; }
+	to { background-position: 165% 0; }
+}
+
+@keyframes specsplice-explore-pulse {
+	50% { box-shadow: 0 0 0 var(--vscode-spacing-size40) color-mix(in srgb, currentColor 14%, transparent); }
+}
+
+@container (max-width: 560px) {
+	.specsplice-explore {
+		padding-block: 0;
+	}
+
+	.specsplice-explore .specsplice-explore-steps {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	.specsplice-explore .specsplice-explore-stage {
+		padding: var(--vscode-spacing-size160);
+	}
+
+	.specsplice-explore .specsplice-explore-stage-main {
+		flex-basis: 100%;
+	}
+
+	.specsplice-explore .specsplice-explore-progress {
+		inline-size: calc(100% - 2 * var(--vscode-spacing-size160));
+		margin-inline: var(--vscode-spacing-size160);
+	}
+
+	.specsplice-explore .specsplice-explore-progress-label {
+		margin-inline: var(--vscode-spacing-size160);
+	}
+}
+
+@container (max-width: 600px) {
+	.specsplice-review-mode > .specsplice-content:has(> .specsplice-feature-code-review) {
+		display: block;
+		overflow: auto;
+	}
+
+	.specsplice-feature-code-review .specsplice-feature-code-evidence {
+		overflow: visible;
+	}
+
+	.specsplice-feature-code-review .specsplice-feature-code-target {
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+		padding-inline: var(--vscode-spacing-size160);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.specsplice-explore .specsplice-explore-stage-icon-running,
+	.specsplice-explore .specsplice-explore-progress:indeterminate {
+		animation: none;
+	}
+}
+
+@container (max-width: 380px) {
+	.specsplice-explore.specsplice-code-update .specsplice-explore-steps {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
