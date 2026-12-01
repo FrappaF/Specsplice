@@ -8,7 +8,7 @@ import { join, dirname } from 'node:path';
 const { createCodeEngine } = await import('../../runtime/nativeHost.ts');
 const { readSnapshot } = await import('../snapshot.ts');
 import { samples } from './samples.mjs';
-import { expandDiagramContext, compactDiagramReply, plannedDiagramReply } from './compact-diagram-fixture.mjs';
+import { expandDiagramContext, compactDiagramReply, plannedDiagramReply, domainElements, domainViews, domainNodes } from './compact-diagram-fixture.mjs';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { todoFile, todoSource, todoFiles, interpretTodo } from './todo-semantic-fixture.mjs';
 
@@ -60,7 +60,7 @@ test('compact coverage accepts indexed symbols represented entirely by inferred 
 	});
 	const done = await f.finish(await f.prepare());
 	const model = (await readSnapshot(done.context.snapshot)).model;
-	assert.equal(model.semantics.elements.filter(item => item.kind !== 'feature').length, 1);
+	assert.equal(domainElements(model).filter(item => item.kind !== 'feature').length, 1);
 	const context = f.prompts[0].compact;
 	assert.equal(context.required, undefined); assert.equal(context.symbols, undefined);
 	assert.deepEqual(f.schemas[0].properties.coverage.properties.targets.required, context.units.map(row => row[0]));
@@ -107,8 +107,8 @@ test('u50 remains visible when its evidence primarily supports another declared 
 	}));
 	const done = await f.finish(await f.prepare());
 	const model = (await readSnapshot(done.context.snapshot)).model;
-	assert.deepEqual(model.semantics.elements.filter(item => item.kind !== 'feature').map(item => item.name).sort(), ['Process Task', 'Task']);
-	assert.equal(model.views[0].nodes.length, 2);
+	assert.deepEqual(domainElements(model).filter(item => item.kind !== 'feature').map(item => item.name).sort(), ['Process Task', 'Task']);
+	assert.equal(domainNodes(model, model.views[0]).length, 2);
 	assert.equal(model.semantics.relations[0].kind, 'write');
 	const checkpoint = JSON.parse(await readFile(join(f.root, '.ordito', 'diagram-imports', done.id + '.json'), 'utf8'));
 	assert.equal(checkpoint.results[0].omissions.find(item => item.symbol === 'u50').representedBy, 'c:task');
@@ -148,7 +148,7 @@ test('explicit resume supplies bounded validation feedback without replaying a f
 	await assert.rejects(f.step(job), /coverage|schema|compact diagram/);
 	f.setReply(interpretation);
 	const done = await f.finish(await f.prepare(f.initial.snapshot, { resume: job.id }));
-	assert.equal(done.calls, 2);
+	assert.equal(done.calls, 4, 'one failed analysis, one repaired analysis and the two mandatory C4 views');
 	assert.match(f.prompts[1].compact.previousValidation, /coverage/);
 	assert.equal(f.prompts[1].compact.previousValidation.length < 1200, true);
 	assert.equal(f.prompts[1].compact.failedResponse, undefined);
@@ -204,8 +204,8 @@ test('a small project is interpreted in one call with many source symbols suppor
 	const done = await f.finish(job);
 	assert.equal(done.status, 'complete'); assert.equal(f.prompts.length, 1); assert.equal(done.context.diagramState, 'diagrams');
 	const current = await readSnapshot(done.context.snapshot), before = await readSnapshot(f.initial.snapshot);
-	assert.equal(current.model.views.length, 1); assert.equal(current.model.views[0].nodes.length, 2);
-	assert.equal(current.model.semantics.elements.length, 3);
+	assert.equal(domainViews(current.model).length, 1); assert.equal(domainNodes(current.model, current.model.views[0]).length, 2);
+	assert.equal(domainElements(current.model).length, 3);
 	for (const declaration of before.state.files.flatMap(file => file.declarations)) {
 		assert.ok(current.model.codeMappings.some(mapping => mapping.symbol === 'evidence:support:' + declaration.name || mapping.elementId === declaration.id), 'Every source symbol remains traceable');
 	}
@@ -238,7 +238,7 @@ test('resume after provider failure reuses completed batches across process rest
 	});
 	job = await f.prepare(f.initial.snapshot, { resume: job.id });
 	assert.equal(job.completed, 1); assert.equal(job.calls, 2);
-	const done = await f.finish(job); assert.equal(done.calls, 8);
+	const done = await f.finish(job); assert.equal(done.calls, 10, 'the resumed analysis is followed by the two mandatory C4 views');
 	assert.deepEqual(f.prompts.map(item => item.batch), [0, 1, 1, 2, 3, 4, 5, 6]);
 });
 
@@ -428,7 +428,7 @@ test('a synthesized plan retains earlier declarations even when final coverage g
 	});
 	const done = await f.finish(await f.prepare());
 	const model = (await readSnapshot(done.context.snapshot)).model;
-	assert.deepEqual(model.views[0].nodes.map(node => model.semantics.elements.find(element => element.id === node.elementId).name).sort(), ['Process Requests', 'Review Requests']);
+	assert.deepEqual(domainNodes(model, model.views[0]).map(node => model.semantics.elements.find(element => element.id === node.elementId).name).sort(), ['Process Requests', 'Review Requests']);
 	const checkpoint = JSON.parse(await readFile(join(f.root, '.ordito', 'diagram-imports', done.id + '.json'), 'utf8'));
 	const { validateDiagramPlan } = await import('../../ai/diagramPlanning.ts');
 	const unknown = structuredClone(checkpoint.plan); unknown[0].focus.push('c:undeclared');
@@ -482,10 +482,11 @@ test('a tiny Ruby TODO app becomes connected domain diagrams, not files, scaffol
 	const before = await readSnapshot(f.initial.snapshot), done = await f.finish(await f.prepare());
 	const current = await readSnapshot(done.context.snapshot);
 	assert.equal(f.prompts.length, 1, 'the whole small application is interpreted together');
-	assert.equal(current.model.views.length, 2);
-	assert.equal(current.model.semantics.elements.length, 8);
-	assert.ok(before.model.semantics.elements.length > current.model.semantics.elements.length);
-	assert.ok(current.model.views.every(view => view.nodes.length >= 2 && view.relationIds.length >= 1));
+	assert.equal(domainViews(current.model).length, 2);
+	assert.equal(domainElements(current.model).length, 8);
+	assert.ok(before.model.semantics.elements.length > domainElements(current.model).length);
+	assert.ok(domainViews(current.model).every(view => domainNodes(current.model, view).length >= 2 && view.relationIds.length >= 1));
+	assert.deepEqual(current.model.views.filter(view => view.kind === 'c4Container' || view.kind === 'c4Component').map(view => [view.kind, view.nodes.length]), [['c4Container', 2], ['c4Component', 2]]);
 	assert.ok(!current.model.semantics.elements.some(item => /\.(rb|erb)$|^config$|^test$/.test(item.name)));
 	assert.ok(current.model.codeMappings.some(item => item.symbol.startsWith('evidence:support:')));
 	assert.equal(current.state.files.length, before.state.files.length, 'the source index remains complete and sealed');
@@ -543,13 +544,13 @@ test('code reconciliation preserves aggregated support instead of demanding ever
 	const applied = await f.call({ operation: 'apply', token: preview.token });
 	const current = await readSnapshot(applied.snapshot);
 	assert.ok((await readFile(join(f.root, f.file), 'utf8')).includes('def purchase('));
-	assert.equal(current.model.semantics.elements.length, 3);
+	assert.equal(domainElements(current.model).length, 3);
 	assert.ok(!current.model.semantics.elements.some(item => item.name === 'helper' || item.name === 'pay.py'));
 	assert.ok(current.model.codeMappings.some(item => item.symbol.startsWith('evidence:support:')));
 });
 
 test('a symbol dump exceeding the small-project presentation budget cannot replace the index', async t => {
-	const f = await fixture(t, 'tasks.py', Array.from({ length: 30 }, (_, i) => `def helper_${i}():\n    return ${i}\n`).join('\n'));
+	const f = await fixture(t, 'tasks.py', Array.from({ length: 62 }, (_, i) => `def helper_${i}():\n    return ${i}\n`).join('\n'));
 	await assert.rejects(f.step(await f.prepare()), /mirrors the source inventory|purposeful diagrams/);
 	assert.equal((await f.call({ operation: 'inspect', snapshot: f.initial.snapshot })).diagramState, 'index');
 });

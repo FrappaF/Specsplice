@@ -1,6 +1,6 @@
 import { emptyBlueprint } from './modelFoundation.js';
 import { readSemanticDraft, validateSemanticModel } from './modelValidation.js';
-import { type ModelBlueprint, type ModelDecision, type ModelView, type SemanticModelV4 } from './modelTypes.js';
+import { type ModelBlueprint, type ModelDecision, type ModelView, type SemanticElement, type SemanticModel, type SemanticModelV4 } from './modelTypes.js';
 
 /** Semantic C4 navigation is separate from geometric zoom; every destination keeps its subject identity. */
 export function getC4DrillDown(model: SemanticModelV4, elementId: string): ModelView[] {
@@ -8,6 +8,19 @@ export function getC4DrillDown(model: SemanticModelV4, elementId: string): Model
 	const kind = element?.kind === 'system' && element.scope === 'governed' ? 'c4Container' : element?.kind === 'container' ? 'c4Component' : ['interface', 'contract', 'class'].includes(element?.kind ?? '') ? 'class' : undefined;
 	if (!kind) { return []; }
 	return model.views.filter(view => view.subjectId === elementId && view.kind === kind);
+}
+
+/** Resolves the next C4 level from a visible subject without changing legacy models or guessing ownership. */
+export function resolveC4DrillDown(model: SemanticModel, sourceViewId: string, elementId: string): { kind: 'c4Container' | 'c4Component'; subject: SemanticElement; views: ModelView[] } | undefined {
+	if (model.version !== 4 && model.version !== 5) { return; }
+	const source = model.views.find(view => view.id === sourceViewId);
+	if (!source?.nodes.some(node => node.elementId === elementId)) { return; }
+	const subject = model.semantics.elements.find(element => element.id === elementId);
+	if (!subject) { return; }
+	const kind = source.kind === 'c4Context' && subject.kind === 'system' && subject.scope === 'governed' ? 'c4Container'
+		: source.kind === 'c4Container' && subject.kind === 'container' ? 'c4Component' : undefined;
+	if (!kind) { return; }
+	return { kind, subject, views: getC4DrillDown(model, elementId) };
 }
 
 /** A projection reads shared declarations. External context never acquires internal implementation. */

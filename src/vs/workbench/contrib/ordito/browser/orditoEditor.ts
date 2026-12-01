@@ -175,6 +175,7 @@ export class OrditoEditor extends EditorPane {
 	}
 
 	private render(): void {
+		this.canvas.cancelDrillDown();
 		const active = dom.getActiveElement();
 		const blueprintFocus = this.activeTab === 'blueprint' && dom.isHTMLElement(active) && this.content?.contains(active) ? active : undefined;
 		if (this.lastElementSelection !== this.project.selectedId || !this.project.activeView?.relationIds.includes(this.surface.relationSelection ?? '')) { this.surface.relationSelection = undefined; }
@@ -521,6 +522,7 @@ export class OrditoEditor extends EditorPane {
 					? localize('ordito.editableCanvasHelp', "Tab to an element and press Enter to select it. Arrow keys move the focused element; Shift increases the step. Focus the diagram background and use arrow keys to pan. Relationships and conditions appear in Properties.")
 					: localize('ordito.canvasHelp', "Tab to an element and press Enter to select it. Focus the diagram background and use arrow keys to pan. Relationships and conditions appear in Properties.");
 		if (this.surface.pendingConnection) { help.textContent = localize('ordito.connection.pending', "Choose a Compatible Target on the Canvas for {0}, or Press Escape to Cancel.", relationLabels[this.surface.pendingConnection.kind]); }
+		else if (view.kind === 'c4Container' || view.kind === 'c4Context') { help.textContent = localize('ordito.c4.canvasHelp', "Use the zoom button on a container or system to explore its next C4 level, or focus the node and press Alt+Enter. A missing diagram is created empty in editable projects. Back returns to your previous diagram and zoom."); }
 		const accessibilityHint = getOrditoAccessibilityHint(this.configurationService, this.keybindingService);
 		if (accessibilityHint) { help.textContent = localize('ordito.canvasHelpWithHint', "{0} {1}", help.textContent, accessibilityHint); }
 		this.surface.renderCanvasMenus(content, view);

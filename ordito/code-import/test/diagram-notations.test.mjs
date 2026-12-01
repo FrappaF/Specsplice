@@ -58,7 +58,7 @@ test('unknown annotation refs and FK columns are rejected before presenting a pl
 
 const architectureRecords = JSON.parse(await readFile(new URL('./fixtures/real-diagrams/architecture-terra.json', import.meta.url), 'utf8'));
 for (const record of architectureRecords.filter(record => !record.expectedRejection)) {
-test(`recorded real architecture: ${record.case}`, async t => {
+test(`historical incomplete C4 plan is rejected: ${record.case}`, async t => {
 	const root = await mkdtemp(join(tmpdir(), 'ordito-real-architecture-'));
 	t.after(() => rm(root, { recursive: true, force: true }));
 	for (const [file, text] of Object.entries(architectureFiles)) { await mkdir(dirname(join(root, file)), { recursive: true }); await writeFile(join(root, file), text); }
@@ -67,31 +67,14 @@ test(`recorded real architecture: ${record.case}`, async t => {
 		const context = JSON.parse(prompt.slice(prompt.indexOf('\n') + 1));
 		const recorded = record.calls[calls++];
 		assert.deepEqual([context.step, context.diagram?.key ?? null], [recorded.step, recorded.diagramKey]);
-		const value = { ...(context.notationRule ? { connections: [] } : {}), ...structuredClone(recorded.response) };
-		// Tool-generated keys include persistent project identities; the replay runs in a different project namespace.
-		if (context.step === 'diagram') { value.relations = value.relations.map(key => {
-			if (!key.startsWith('view-')) { return key; }
-			const old = recorded.graphRelations.find(relation => relation.key === key);
-			assert.ok(old, 'recorded generated connection must have an explicit source identity');
-			const candidates = context.graph.relations.filter(relation => relation.kind === old.kind && relation.from === old.from && relation.to === old.to && relation.name === old.name);
-			assert.equal(candidates.length, 1, 'namespace rebasing must be unambiguous'); return candidates[0].key;
-		}); }
-		return { value, usage: { inputTokens: null, outputTokens: null }, cost: null };
+		return { value: structuredClone(recorded.response), usage: { inputTokens: null, outputTokens: null }, cost: null };
 	} });
 	const call = async request => JSON.parse(await engine.execute(JSON.stringify(request)));
 	const initial = await call({ operation: 'import', root });
-	let progress = await call({ operation: 'diagramPrepare', snapshot: initial.snapshot, config: JSON.stringify(config) });
-	while (progress.status !== 'complete') { progress = await call({ operation: progress.status === 'plan' ? 'diagramApprovePlan' : 'diagramStep', snapshot: initial.snapshot, id: progress.id, reviewId: progress.reviewId }); }
-	const model = JSON.parse(await readFile(progress.context.model, 'utf8'));
-	for (const kind of ['structure', 'c4Container', 'databaseSchema', 'class', 'deployment', 'dataFlow']) { assert.ok(model.views.some(view => view.kind === kind)); }
-	assert.deepEqual(model.views.map(item => item.kind).sort(), progress.plan.map(item => item.kind).sort());
-	for (const table of model.semantics.elements.filter(item => item.kind === 'table')) { assert.ok(table.details.members.every(member => member.required), 'all columns in this explicit fixture are mandatory'); }
-	assert.equal(model.views.find(item => item.kind === 'c4Container').name, record.calls[0].response.plan.find(item => item.kind === 'c4Container').name, 'C4 keeps its AI-proposed identity beside the local structural overview');
-	assert.deepEqual(validateSemanticModel(model), []);
-	assert.equal(calls, record.calls.length);
-	assert.ok(progress.plan.every(item => item.status === 'complete'), 'the UI reports every approved step ready');
-	const checkpoint = JSON.parse(await readFile(join(root, '.ordito/diagram-imports', progress.id + '.json'), 'utf8'));
-	assert.equal(checkpoint.generated.length, checkpoint.plan.length, 'the final persisted step is not lost during publication');
+	const progress = await call({ operation: 'diagramPrepare', snapshot: initial.snapshot, config: JSON.stringify(config) });
+	await assert.rejects(call({ operation: 'diagramStep', snapshot: initial.snapshot, id: progress.id, reviewId: progress.reviewId }), /The diagram plan needs a c4Component detail for c:c-api-container/);
+	assert.equal(calls, 1, 'historical source output is rejected at plan review without invented component results');
+	assert.equal((await call({ operation: 'inspect', snapshot: initial.snapshot })).diagramState, 'index');
 });
 }
 

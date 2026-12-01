@@ -15,6 +15,7 @@ import { checkoutModel } from '../common/checkoutModel.js';
 import { InvalidSemanticModelError, readSemanticDraft, validateSemanticModel } from '../common/modelValidation.js';
 import { migrateSemanticModel } from '../common/modelLegacyMigration.js';
 import { emptyFoundation } from '../common/modelFoundation.js';
+import { resolveC4DrillDown } from '../common/modelBlueprint.js';
 import { SemanticModelService } from '../common/semanticModelService.js';
 import { DiagramContext, getViewSelectionIds, normalizeDiagramContext, resolveElementLocation, SemanticLocation, SemanticNavigationHistory } from '../common/visualNavigation.js';
 import { modelProjectProfile } from '../common/modelProfiles.js';
@@ -411,6 +412,36 @@ export class OrditoProjectService extends Disposable {
 		this.context.viewId = viewId;
 		this._section = 'diagram';
 		this.publishNavigation();
+	}
+
+	/** Open the selected C4 detail, creating its empty scoped view as one undoable edit when needed. */
+	openC4DrillDown(sourceViewId: string, elementId: string, viewId?: string): boolean {
+		const source = this.activeView;
+		if (this.loading || this.error || this.section !== 'diagram' || source?.id !== sourceViewId) { return false; }
+		const destination = resolveC4DrillDown(this.model, sourceViewId, elementId);
+		if (!destination) { return false; }
+		let target = viewId ? destination.views.find(view => view.id === viewId) : destination.views[0];
+		if (viewId && !target) { return false; }
+		if (!target) {
+			if (!this.editable) { return false; }
+			target = {
+				id: generateUuid(),
+				name: destination.kind === 'c4Component'
+					? localize('ordito.c4.componentsName', "{0} Components", destination.subject.name)
+					: localize('ordito.c4.containersName', "{0} Containers", destination.subject.name),
+				kind: destination.kind,
+				subjectId: destination.subject.id,
+				contextIds: [],
+				nodes: [{ elementId: destination.subject.id, x: 0, y: 0 }],
+				relationIds: [],
+				...(source.featureId ? { featureId: source.featureId } : {})
+			};
+			this.edit({ kind: 'c4View', view: target });
+			const targetId = target.id;
+			if (!this.model.views.some(view => view.id === targetId)) { return false; }
+		}
+		this.showDiagram(target.id);
+		return true;
 	}
 
 	selectElement(elementId: string): void {

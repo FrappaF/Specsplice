@@ -2147,6 +2147,39 @@
 	line-height: 22px;
 	border-top: 1px solid var(--vscode-panel-border);
 }
+
+.ordito-shell .ordito-node.has-c4-drilldown {
+	padding-inline-end: 40px;
+}
+
+.ordito-shell button.ordito-c4-drilldown {
+	position: absolute;
+	z-index: 3;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border-color: transparent;
+	border-radius: var(--vscode-cornerRadius-small);
+	background: var(--vscode-editor-background);
+	color: var(--vscode-descriptionForeground);
+}
+
+.ordito-shell button.ordito-c4-drilldown:is(:hover, :focus-visible) {
+	color: var(--vscode-editor-foreground);
+	background: var(--vscode-toolbar-hoverBackground);
+	border-color: var(--vscode-focusBorder);
+}
+
+.ordito-shell .ordito-c4-empty {
+	inset: auto 0 80px;
+	max-width: min(420px, 70%);
+	margin-inline: auto;
+	text-align: center;
+	pointer-events: none;
+}
 .ordito-shell .ordito-node[data-notation-kind="useCase"] {
 	display: flex;
 	flex-direction: column;

@@ -7,7 +7,7 @@ const { getModelReadiness, assertModelProposalAllowed } = await import('../../sr
 const { compileModelContext, assertModelContextCurrent } = await import('../../src/vs/workbench/contrib/ordito/common/modelContext.ts');
 const { hashSemanticModel, modelDigest } = await import('../../src/vs/workbench/contrib/ordito/common/modelSerialization.ts');
 const { getModelImpact } = await import('../../src/vs/workbench/contrib/ordito/common/modelImpact.ts');
-const { getC4DrillDown, getContractProjection, getContractImpact, reviseModelDecision } = await import('../../src/vs/workbench/contrib/ordito/common/modelBlueprint.ts');
+const { getC4DrillDown, resolveC4DrillDown, getContractProjection, getContractImpact, reviseModelDecision } = await import('../../src/vs/workbench/contrib/ordito/common/modelBlueprint.ts');
 const { getElementPath } = await import('../../src/vs/workbench/contrib/ordito/common/visualNavigation.ts');
 const { applyVisualEdit } = await import('../../src/vs/workbench/contrib/ordito/common/visualEditing.ts');
 import { fixtureProfile } from './fixtures/dai-profile.mjs';
@@ -26,6 +26,45 @@ test('B01 checkout has two containers, one shared library and an identity-preser
 	assert.equal(base.foundation.blueprint.modules.length, 1);
 	assert.deepEqual(getModelImpact(base, 'package.money').dependents.map(entry => entry.element.id).sort(), ['component.audit', 'component.checkout']);
 	assert.equal(getC4DrillDown(base, 'system.payments').length, 0);
+});
+
+test('C4 drill-down follows visible system and container identities across v4 and v5', () => {
+	for (const version of [4, 5]) {
+		const model = copy(); model.version = version;
+		assert.deepEqual([
+			resolveC4DrillDown(model, 'c4.l1', 'system.shop'),
+			resolveC4DrillDown(model, 'c4.l2', 'container.api')
+		].map(target => ({ kind: target.kind, subjectId: target.subject.id, viewIds: target.views.map(view => view.id) })), [
+			{ kind: 'c4Container', subjectId: 'system.shop', viewIds: ['c4.l2'] },
+			{ kind: 'c4Component', subjectId: 'container.api', viewIds: ['c4.l3'] }
+		]);
+		assert.deepEqual(model, { ...base, version });
+	}
+});
+
+test('C4 drill-down rejects external systems, hidden elements, wrong levels and legacy models', () => {
+	assert.deepEqual([
+		resolveC4DrillDown(base, 'c4.l1', 'system.payments'),
+		resolveC4DrillDown(base, 'c4.l1', 'container.api'),
+		resolveC4DrillDown(base, 'c4.l2', 'system.shop'),
+		resolveC4DrillDown(base, 'c4.l3', 'component.checkout'),
+		resolveC4DrillDown(base, 'missing-view', 'container.api'),
+		resolveC4DrillDown(base, 'c4.l2', 'missing-element'),
+		...[2, 3].map(version => resolveC4DrillDown({ ...base, version }, 'c4.l2', 'container.api'))
+	], Array(8).fill(undefined));
+});
+
+test('C4 drill-down reuses only component views of the selected container and exposes missing destinations', () => {
+	const model = copy();
+	const componentView = model.views.find(view => view.id === 'c4.l3');
+	model.views.push(
+		{ ...structuredClone(componentView), id: 'api-feature-view', featureId: 'feature.checkout' },
+		{ ...structuredClone(componentView), id: 'same-name-other-container', subjectId: 'container.store' },
+		{ ...structuredClone(componentView), id: 'same-subject-wrong-level', kind: 'structure' }
+	);
+	assert.deepEqual(resolveC4DrillDown(model, 'c4.l2', 'container.api').views.map(view => view.id), ['c4.l3', 'api-feature-view']);
+	model.views = model.views.filter(view => view.subjectId !== 'container.store');
+	assert.deepEqual(resolveC4DrillDown(model, 'c4.l2', 'container.store').views, []);
 });
 
 test('B02 foreign components require explicit context and external implementations cannot acquire owned children', () => {

@@ -1,12 +1,14 @@
 import { applyDiagramProposal, type DiagramProposal, type ModelPatch } from '../../src/vs/workbench/contrib/ordito/common/modelProposals.ts';
 import { type ModelView, type SemanticModelV4 } from '../../src/vs/workbench/contrib/ordito/common/modelTypes.ts';
 import { canonicalJson } from '../../src/vs/workbench/contrib/ordito/common/modelSerialization.ts';
+import { getMandatoryC4Coverage } from '../../src/vs/workbench/contrib/ordito/common/diagramC4Coverage.ts';
+import { acceptsNotationElement } from '../../src/vs/workbench/contrib/ordito/common/modelNotation.ts';
 import { contentHash } from '../runtime/sourceChanges.ts';
 
 export interface DiagramFeature { id: string; name: string; description: string; evidenceIds: string[]; dependsOn: string[]; elementId?: string }
 export interface DiagramFeatureCatalog { revision: string; features: DiagramFeature[] }
 export interface DiagramFeaturePlan { featureId?: string; gaps: string[] }
-export interface DiagramPlanItem { id: string; name: string; viewKind: ModelView['kind']; intent: string; rationale: string; parentId?: string; dependsOn: string[]; featureId?: string }
+export interface DiagramPlanItem { id: string; name: string; viewKind: ModelView['kind']; intent: string; rationale: string; parentId?: string; dependsOn: string[]; featureId?: string; requiredC4?: true; requiredC4SubjectId?: string }
 export interface DiagramPlan { revision: string; items: DiagramPlanItem[] }
 export interface DiagramProjectTask { id: string; status: string; proposalId?: string; gaps: string[] }
 
@@ -38,10 +40,89 @@ export function diagramFeatureStage(catalog: DiagramFeatureCatalog | undefined, 
 	for (const featureId of [undefined, ...catalog.features.map(feature => feature.id)]) {
 		const feature = featureId ? { nextFeatureId: featureId } : {};
 		if (!featurePlans.some(item => item.featureId === featureId)) { return { phase: 'planning', ...feature }; }
-		const next = plan?.items.find(item => item.featureId === featureId && !tasks.some(task => task.id === item.id && ['ready', 'applied', 'cancelled'].includes(task.status)));
+		const next = plan?.items.find(item => !item.requiredC4 && item.featureId === featureId && !tasks.some(task => task.id === item.id && ['ready', 'applied', 'cancelled'].includes(task.status)));
 		if (next) { return { phase: 'diagrams', ...feature, nextTaskId: next.id }; }
 	}
+	const required = plan?.items.find(item => item.requiredC4 && !tasks.some(task => task.id === item.id && ['ready', 'applied', 'cancelled'].includes(task.status)));
+	if (required) { return { phase: 'diagrams', nextTaskId: required.id }; }
 	return { phase: 'review' };
+}
+
+interface MandatoryC4ScheduleState {
+	plan?: DiagramPlan;
+	tasks: (DiagramProjectTask & { intent: string; previewedProposalId?: string })[];
+	featureWorkflow?: true;
+	featureCatalog?: DiagramFeatureCatalog;
+	featurePlans?: DiagramFeaturePlan[];
+	publication?: { status: string };
+	proposals?: DiagramProposal[];
+}
+
+/** Append source-grounded C4 completion work after all ordinary drafts, preserving replay order and resumable IDs. */
+export function scheduleMandatoryC4Diagrams(model: SemanticModelV4, state: MandatoryC4ScheduleState): boolean {
+	if (!state.plan || state.publication?.status === 'applied' && !projectDrafts(state.proposals ?? []).length) { return false; }
+	const ordinary = state.plan.items.filter(item => !item.requiredC4);
+	if (ordinary.some(item => !state.tasks.some(task => task.id === item.id && ['ready', 'applied', 'cancelled'].includes(task.status)))) { return false; }
+	if (state.featureWorkflow && (!state.featureCatalog || [undefined, ...state.featureCatalog.features.map(feature => feature.id)].some(featureId => !state.featurePlans?.some(plan => plan.featureId === featureId)))) { return false; }
+	const items = structuredClone(state.plan.items);
+	const groups = Map.groupBy(getMandatoryC4Coverage(model), gap => `${gap.viewKind}:${gap.subjectId ?? 'architecture'}`);
+	const needsSuccessor = (task: DiagramProjectTask | undefined): boolean => !!task && (['ready', 'applied'].includes(task.status) || task.status === 'cancelled' && (!!task.proposalId || task.gaps.includes('mandatoryC4CoverageSatisfiedOrSubjectOutOfScope')));
+	let changed = false;
+	for (const [key, gaps] of groups) {
+		const { viewKind, subjectId } = gaps[0];
+		const subject = model.semantics.elements.find(element => element.id === subjectId);
+		const views = model.views.filter(view => view.kind === viewKind && view.subjectId === subjectId).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+		const existing = views.find(view => !view.featureId) ?? views[0];
+		const requiredElementIds = [...new Set([
+			...(subjectId ? [subjectId] : []),
+			...model.semantics.elements.filter(element => model.foundation.ownership.some(entry => entry.role === 'architecture' && entry.ownerId === subjectId && entry.elementId === element.id) && acceptsNotationElement(viewKind, element) && (viewKind !== 'c4Component' || element.kind !== 'container')).map(element => element.id),
+			...gaps.flatMap(gap => gap.missingElementIds)
+		])].sort();
+		// A completed task's proposal is replayed at its original position. Append its correction
+		// so newly discovered canonical objects from later proposals remain visible to the agent.
+		const pending = items.find(item => item.requiredC4 && item.viewKind === viewKind && item.requiredC4SubjectId === subjectId && !needsSuccessor(state.tasks.find(task => task.id === item.id)));
+		let id = pending?.id ?? 'required-c4-' + contentHash(key);
+		let item = items.find(item => item.id === id);
+		while (item) {
+			const previous = state.tasks.find(task => task.id === id);
+			if (!previous || !needsSuccessor(previous)) { break; }
+			id = 'required-c4-' + contentHash(canonicalJson({ id, proposalId: previous.proposalId ?? null, gaps }));
+			item = items.find(item => item.id === id);
+		}
+		const intent = `Complete the mandatory ${viewKind} diagram. Subject ID: ${subjectId ?? 'not yet established; discover the governed software system from source evidence'}. Required element IDs: ${JSON.stringify(requiredElementIds)}. Existing matching view IDs: ${JSON.stringify(views.map(view => view.id))}. Coverage gaps: ${gaps.map(gap => gap.code).join(', ')}. Reuse an existing matching view and canonical identities. Preserve existing layout, feature ownership and annotations. Include the subject boundary and every known compatible immediate architectural child. Read the actual source to identify missing runtime boundaries or internal responsibilities and declare their architecture ownership with evidence; do not fabricate components or leave a boundary-only diagram. This mandatory work cannot be cancelled or excluded.`;
+		if (!item) {
+			item = { id, name: existing?.name ?? `${subject?.name ?? model.name} ${viewKind === 'c4Component' ? 'Components' : 'Containers'}`, viewKind, intent, rationale: 'Mandatory C4 architecture coverage and populated drill-down for every governed container.', dependsOn: [], requiredC4: true, ...(subjectId ? { requiredC4SubjectId: subjectId } : {}) };
+			items.push(item);
+			changed = true;
+		} else if (item.intent !== intent) {
+			item.intent = intent;
+			changed = true;
+		}
+		const task = state.tasks.find(task => task.id === id);
+		if (!task) {
+			state.tasks.push({ id, intent, status: 'queued', gaps: [] });
+			changed = true;
+		} else {
+			if (task.intent !== intent) { task.intent = intent; changed = true; }
+			if (task.status === 'cancelled') {
+				task.status = 'queued';
+				task.gaps = [];
+				delete task.previewedProposalId;
+				changed = true;
+			}
+		}
+	}
+	for (const item of items.filter(item => item.requiredC4 && !groups.has(`${item.viewKind}:${item.requiredC4SubjectId ?? 'architecture'}`))) {
+		const task = state.tasks.find(task => task.id === item.id);
+		if (task && !task.proposalId && ['queued', 'blocked', 'waitingContext', 'waitingUser'].includes(task.status)) {
+			task.status = 'cancelled';
+			task.gaps = ['mandatoryC4CoverageSatisfiedOrSubjectOutOfScope'];
+			delete task.previewedProposalId;
+			changed = true;
+		}
+	}
+	if (changed) { state.plan = { items, revision: contentHash(canonicalJson(items)) }; }
+	return changed;
 }
 
 /** Corrections occupy the original draft's position so later dependent views can be replayed. */

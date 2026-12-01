@@ -367,6 +367,14 @@ Add **Communication** from “Checkout” to “Outcome Log” named “records 
 
 **L4 check.** Save and click **Fit Diagram**. Each container has “Marketplace” as its owner and a declared role. The four components belong to the API. “Checkout Contract” is the API contract provided by “Checkout.” Drag a card to adjust the layout. Use the ownership form to change the declared structure.
 
+#### Explore C4 levels on the canvas
+
+In a C4 container diagram, use the zoom button on a container to **Explore Components**, or focus the container and press **Alt+Enter**. Specsplice zooms toward the container and opens its component diagram. If several component diagrams exist for that container, choose the one to open. In a context diagram, the same control on a governed system opens its containers.
+
+If the detail diagram is missing, an editable project creates a new view with only the subject boundary and no components or relationships. **Add Element** creates components owned by that container; **Add Existing Element** lets you include existing definitions. Creation participates in **Undo**, **Redo**, and the usual save workflow. Read-only projects can open existing details but cannot create missing views. This navigation uses scoped C4 views in model versions 4 and 5; opening an older model does not upgrade it automatically.
+
+Use **Back to …** above the canvas to return to the exact source diagram, with its previous position and zoom. This also works when exploring context, containers, and components in succession. Keyboard focus returns to the source node. The transition respects your system's reduced-motion preference; editing, changing views, or panning during the departure cancels it.
+
 ### L5. Define entities, columns, and references with forms
 
 The C4 views assign responsibilities and identify storage. Now define the data that checkout and returns need. Use an entity–relationship diagram to describe its meaning and relationships, then design tables and keys in the physical schema. Keeping these levels separate lets you discuss the rule that a return refers to an existing order before choosing how to store the reference.
@@ -998,7 +1006,7 @@ Once a draft is complete, try **Stop Generation**. Note the feature in progress 
 
 #### Review and apply the proposed views
 
-1. When generation finishes, open **Review All Changes**. Find the **Checkout** and **Returns** views and read any exclusions. Open **Change Details, Sources and Diagnostics** to inspect the changes and their source evidence. The names, view counts, and notations depend on the evidence and the proposal.
+1. When generation finishes, open **Review All Changes**. Find the **Checkout** and **Returns** views and read any exclusions. Open **Change Details, Sources and Diagnostics** to inspect the changes and their source evidence. The names and additional notations depend on the evidence and the proposal. C4 container views for governed systems and populated component views for every owned container are required. The service checks that the views retain their subject boundaries and all known compatible architectural children, schedules missing C4 work automatically, and prevents applying an incomplete batch. Empty boundaries or exclusions cannot satisfy this requirement. If source evidence is insufficient, generation remains incomplete with an explicit gap; it does not invent components. Saved sessions are checked again when resumed.
 2. Check that **Checkout** writes **Order** after simulated approval and that **Returns** reads the same order. Follow references to `src/checkout.mjs`, `src/returns.mjs`, `src/orders.mjs`, and the tests. Check the relevant code branch and test to see when each source-level connection takes effect.
 3. Check the conditions and limits. Returns distinguish between a missing order and an expired return window. The sample uses an in-memory store and takes the approval outcome as input. Record gaps such as missing evidence about payments, databases, or deployment. Model descriptive state views manually in this workflow.
 4. When the proposal reflects the code, choose **Apply All Changes** and confirm. Specsplice applies the drafts together to the local model. Open the views from the diagram picker and check the result. If the model or evidence changes, refresh the review before applying.

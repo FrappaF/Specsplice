@@ -152,6 +152,14 @@ async function save(job: DiagramImportJob): Promise<void> {
 	if (Buffer.byteLength(JSON.stringify(job)) > 32 * 1024 * 1024) { throw new Error('Diagram interpretation checkpoint exceeds 32 MiB'); }
 	await atomicJson(join(await managed(job.root, 'diagram-imports'), `${job.id}.json`), job);
 }
+
+/** Saved approvals do not waive current mandatory C4 coverage or validate stale generated selections. */
+function validateSavedDiagramPlan(job: DiagramImportJob): void {
+	if (job.strategy !== 'planned-v1' || !job.plan) { return; }
+	validateDiagramPlan(job.plan, job.plan[0]?.key ?? '', job.results);
+	for (const [index, diagram] of (job.generated ?? []).entries()) { validatePlannedDiagram(diagram, job.plan[index], job.results); }
+}
+
 export async function readDiagramJob(root: string, id: string): Promise<DiagramImportJob> {
 	if (!snapshotId(id)) { throw new Error('Invalid diagram import job'); }
 	const path = join(await managed(root, 'diagram-imports'), `${id}.json`);
@@ -169,6 +177,7 @@ export async function readDiagramJob(root: string, id: string): Promise<DiagramI
 	}
 	if (job.version !== 1 || job.id !== id || job.root !== root || job.snapshot !== await projectMetadataPath(root, 'imports', basename(job.snapshot)) || !snapshotId(basename(job.snapshot)) || !Array.isArray(job.results) || job.completed !== job.results.length + (job.generated?.length ?? 0) || !job.results.every(result => valid({ ...result, omissions: result.omissions ?? [] })) || !Number.isSafeInteger(job.calls) || job.calls < job.completed - (job.projectedOverview && job.generated?.length ? 1 : 0) || job.total !== (job.singlePass ? 1 : Math.ceil(job.unitCount / (job.batchSize ?? batchSize)) + 1) + (job.plan?.length ?? 0)) { throw new Error('Inconsistent diagram checkpoint'); }
 	if (job.strategy === 'planned-v1' && (job.analysisTotal !== (job.singlePass ? 1 : Math.ceil(job.unitCount / (job.batchSize ?? batchSize)) + 1) || job.plan && (!validPlan(job.plan) || !Array.isArray(job.generated) || job.generated.length > job.plan.length || job.generated.some((item, index) => item.key !== job.plan![index].key || item.kind !== job.plan![index].kind || !valid({ summary: 'Stored diagram', questions: [], features: [], elements: [], concepts: [], relations: [], diagrams: [item], omissions: [] }))) || job.planApproved && !job.plan || job.status === 'complete' && job.generated?.length !== job.plan?.length)) { throw new Error('Inconsistent diagram plan checkpoint'); }
+	validateSavedDiagramPlan(job);
 	readProviderConfig(job.config);
 	return job;
 }
@@ -192,7 +201,7 @@ async function previousHints(previous: ImportSnapshot): Promise<DiagramHints> {
 			for (const item of result.diagrams) { const current = previous.model.views.find(view => view.id === entityId(previous.model.id, 'diagram', item.key)); if (current && !hints.diagrams.some(diagram => diagram.key === item.key)) { hints.diagrams.push({ key: item.key, name: current.name, kind: current.kind, feature: current.featureId ? item.feature : null }); } }
 			for (const item of result.relations) { if (previous.model.semantics.relations.some(relation => relation.id === entityId(previous.model.id, 'relation', item.key)) && !hints.relations.includes(item.key)) { hints.relations.push(item.key); } }
 		}
-	} catch (error) { if (!(error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT')) { throw error; } }
+	} catch (error) { if (!(error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT')) { throw error; } }
 	return hints;
 }
 
@@ -481,6 +490,7 @@ function completedResults(job: DiagramImportJob): DiagramInterpretation[] {
 /** Approval is tied to the exact proposal and source/model revisions, and makes no provider request. */
 export async function approveDiagramPlan(job: DiagramImportJob, previous: ImportSnapshot, next: CodeImport, reviewId: string, signal?: AbortSignal): Promise<void> {
 	assertLegacyDiagramModel(previous, next);
+	validateSavedDiagramPlan(job);
 	const { units } = await inventory(next, signal);
 	if (job.status !== 'plan' || !job.plan || reviewId !== review(job) || !job.config.maxCalls) { throw new Error('Review the current diagram plan before approving it'); }
 	if (previous.inputHash !== job.snapshotHash || next.revision !== job.sourceRevision || contentHash(JSON.stringify(units)) !== job.inventoryHash || await active(job.root) !== basename(previous.directory)) { throw new Error('Model or source changed since the diagram proposal'); }
@@ -580,6 +590,7 @@ async function acceptPlannedView(job: DiagramImportJob, previous: ImportSnapshot
 export async function advanceDiagramImport(job: DiagramImportJob, previous: ImportSnapshot, next: CodeImport, approvedReview: string, signal?: AbortSignal, provider: StructuredProvider = createCliProvider()): Promise<{ job: DiagramImportJob; model?: SemanticModel }> {
 	assertLegacyDiagramModel(previous, next);
 	if (job.config.maxCalls === 0 || job.status === 'complete') { throw new Error('Diagram generation is not enabled for this job'); }
+	validateSavedDiagramPlan(job);
 	const { units } = await inventory(next, signal);
 	if (units.length !== job.unitCount || previous.inputHash !== job.snapshotHash || next.revision !== job.sourceRevision || contentHash(JSON.stringify(units)) !== job.inventoryHash || await active(job.root) !== basename(previous.directory)) { throw new Error('Model or source changed during diagram interpretation'); }
 	if (job.completed === job.total) { return { job, model: compose(previous, next, units, completedResults(job), true, job.hints) }; }

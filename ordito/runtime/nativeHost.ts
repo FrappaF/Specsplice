@@ -250,6 +250,7 @@ export function createCodeEngine(provider?: StructuredProvider, runtime: { elect
 						next = await analyze(next, [], previous.state, false, signal);
 						if (request.operation === 'diagramPrepare') { return diagramProgress(await prepareDiagramImport(previous, next, JSON.parse(request.config), request.resume, request.clarification, signal)); }
 						let job = await readDiagramJob(previous.state.sourceRoot, request.id);
+						if (job.strategy !== 'planned-v1') { throw new Error('Restart diagram generation to create the mandatory C4 container and component diagrams. Older compact jobs cannot be published.'); }
 						if (request.operation === 'diagramApprovePlan') { await approveDiagramPlan(job, previous, next, request.reviewId, signal); return diagramProgress(job); }
 						const advanced = await advanceDiagramImport(job, previous, next, request.reviewId, signal, provider);
 						job = advanced.job;

@@ -1,5 +1,6 @@
 import assert from 'assert';
 import * as dom from '../../../../../base/browser/dom.js';
+import { DeferredPromise } from '../../../../../base/common/async.js';
 import { mock } from '../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { InMemoryStorageService } from '../../../../../platform/storage/common/storage.js';
@@ -15,7 +16,7 @@ suite('Specsplice canvas controller', () => {
 	setup(() => { root = dom.append(document.body, dom.$('section')); });
 	teardown(() => root.remove());
 
-	function fixture(failure?: Error) {
+	function fixture(failure?: Error, reducedMotion = false) {
 		const model = structuredClone(checkoutModel), edits: VisualEdit[] = [];
 		const errors: unknown[] = [];
 		const project = new class extends mock<OrditoProjectService>() {
@@ -25,11 +26,85 @@ suite('Specsplice canvas controller', () => {
 		};
 		const controls = disposables.add(new OrditoControls());
 		const storage = disposables.add(new InMemoryStorageService());
-		const canvas = disposables.add(new OrditoCanvasController({ root, reportError: error => errors.push(error) }, controls, project, storage));
+		const canvas = disposables.add(new OrditoCanvasController({ root, reportError: error => errors.push(error) }, controls, project, storage, () => reducedMotion));
 		canvas.canvasViewport = root;
 		canvas.canvasContent = dom.append(root, dom.$('div'));
 		return { canvas, model, edits, errors };
 	}
+
+	function animations(content: HTMLElement) {
+		const calls: { frames: Parameters<HTMLElement['animate']>[0]; cancelled: boolean; finish: () => Promise<void> }[] = [];
+		content.animate = frames => {
+			const completion = new DeferredPromise<Animation>();
+			const call: typeof calls[number] = { frames, cancelled: false, finish: () => completion.complete(animation) };
+			const animation: Animation = new class extends mock<Animation>() {
+				override get finished() { return completion.p; }
+				override cancel(): void { call.cancelled = true; void completion.cancel(); }
+			};
+			calls.push(call);
+			return animation;
+		};
+		return calls;
+	}
+
+	function container(content: HTMLElement, canvas: OrditoCanvasController): void {
+		const node = dom.append(content, dom.$('button.ordito-node'));
+		node.dataset.elementId = 'container';
+		canvas.registerDrillDownNode('container', node);
+	}
+
+	test('drill-down zooms the chosen container without changing either saved or current camera', async () => {
+		const { canvas } = fixture();
+		const content = canvas.canvasContent!;
+		container(content, canvas);
+		const calls = animations(content);
+		canvas.cameraKey = 'containers';
+		canvas.applyCamera();
+		const before = { ...canvas.camera };
+		const transition = canvas.animateDrillDown('container');
+		canvas.interactions.clear();
+		await calls[0].finish();
+		assert.deepStrictEqual({ completed: await transition, retained: !calls[0].cancelled, camera: canvas.camera, saved: canvas.cameras.get('containers'), transform: content.style.transform }, {
+			completed: true, retained: true, camera: before, saved: before, transform: 'translate(80px, 112px) scale(1)'
+		});
+		assert.strictEqual((calls[0].frames as Keyframe[])[1].opacity, 0);
+	});
+
+	test('cancelled, replaced and disposed navigation animations cannot complete a drill-down', async () => {
+		const { canvas } = fixture();
+		const content = canvas.canvasContent!;
+		container(content, canvas);
+		const calls = animations(content);
+		const cancelled = canvas.animateDrillDown('container');
+		canvas.cancelDrillDown();
+		const replaced = canvas.animateDrillDown('container');
+		canvas.finishDrillDown('in');
+		const disposed = canvas.animateDrillDown('container');
+		canvas.dispose();
+		assert.deepStrictEqual({ results: await Promise.all([cancelled, replaced, disposed]), cancelled: calls.map(call => call.cancelled) }, { results: [false, false, false], cancelled: [true, true, true, true] });
+	});
+
+	test('a completed animation on detached content cannot navigate after a render replaced it', async () => {
+		const { canvas } = fixture();
+		const content = canvas.canvasContent!;
+		container(content, canvas);
+		const calls = animations(content);
+		const transition = canvas.animateDrillDown('container');
+		content.remove();
+		await calls[0].finish();
+		assert.strictEqual(await transition, false);
+	});
+
+	test('reduced motion navigates immediately and skips both departure and arrival animation', async () => {
+		const { canvas } = fixture(undefined, true);
+		const content = canvas.canvasContent!;
+		container(content, canvas);
+		const calls = animations(content);
+		const completed = await canvas.animateDrillDown('container');
+		canvas.finishDrillDown('in');
+		canvas.finishDrillDown('out');
+		assert.deepStrictEqual({ completed, animations: calls.length }, { completed: true, animations: 0 });
+	});
 
 	test('pan listeners follow the current render and clearing them stops old DOM from changing the camera', () => {
 		const { canvas } = fixture();

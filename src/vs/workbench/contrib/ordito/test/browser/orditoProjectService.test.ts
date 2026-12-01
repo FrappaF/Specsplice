@@ -116,6 +116,90 @@ suite('Specsplice project context', () => {
 		assert.deepStrictEqual([project.modelRevision - initialRevision, project.model.views.some(view => view.id === 'new.blueprint')], [3, true]);
 	});
 
+	for (const version of [4, 5]) {
+		test(`C4 component drill-down creates one empty scoped view with native history, undo and persistence in v${version}`, async () => {
+			const model = version === 5 ? migrateSemanticModelToV5(blueprintFixture) : structuredClone(blueprintFixture);
+			model.views.find(view => view.id === 'c4.l2')!.featureId = 'feature.checkout';
+			await files.writeFile(resource, VSBuffer.fromString(JSON.stringify(model)));
+			const project = disposables.add(new OrditoProjectService(storage, files, dialogs, documents.textFiles, documents.textModels, workspaceContext, projectDialogs));
+			await project.openModelResource(resource);
+			project.showDiagram('c4.l2');
+			project.selectElement('container.store');
+			assert.strictEqual(project.openC4DrillDown('c4.l2', 'container.store'), true);
+			const created = project.activeView!;
+			assert.deepStrictEqual({ ...created, id: 'generated' }, {
+				id: 'generated', name: 'Store Components', kind: 'c4Component', subjectId: 'container.store', contextIds: [],
+				nodes: [{ elementId: 'container.store', x: 0, y: 0 }], relationIds: [], featureId: 'feature.checkout'
+			});
+			assert.strictEqual(project.openC4DrillDown('c4.l2', 'container.store'), false);
+			project.goBack();
+			assert.deepStrictEqual([project.activeView?.id, project.selectedId], ['c4.l2', 'container.store']);
+			assert.strictEqual(project.openC4DrillDown('c4.l2', 'container.store'), true);
+			assert.deepStrictEqual([project.activeView?.id, project.model.views.length], [created.id, model.views.length + 1]);
+			await project.undo(); assert.deepStrictEqual(project.model, model);
+			await project.redo();
+			assert.deepStrictEqual(project.model.views.find(view => view.id === created.id), created);
+			assert.strictEqual(await project.save(), true);
+			await project.openModelResource(resource);
+			assert.deepStrictEqual(project.model.views.find(view => view.id === created.id), created);
+		});
+	}
+
+	test('C4 drill-down opens the chosen existing subject view without changing the model', async () => {
+		const model = structuredClone(blueprintFixture);
+		model.views.push({ ...structuredClone(model.views[2]), id: 'c4.api.alternative', name: 'Alternative API Components' });
+		await files.writeFile(resource, VSBuffer.fromString(JSON.stringify(model)));
+		const project = disposables.add(new OrditoProjectService(storage, files, dialogs, documents.textFiles, documents.textModels, workspaceContext, projectDialogs));
+		await project.openModelResource(resource);
+		project.showDiagram('c4.l2');
+		assert.strictEqual(project.openC4DrillDown('c4.l2', 'container.api', 'c4.api.alternative'), true);
+		assert.deepStrictEqual([project.activeView?.id, project.dirty, project.model], ['c4.api.alternative', false, model]);
+		project.showDiagram('c4.l1');
+		assert.strictEqual(project.openC4DrillDown('c4.l1', 'system.shop'), true);
+		assert.strictEqual(project.activeView?.id, 'c4.l2');
+	});
+
+	test('C4 drill-down can navigate read-only models but cannot create missing details', async () => {
+		await files.writeFile(resource, VSBuffer.fromString(JSON.stringify(blueprintFixture)));
+		const project = disposables.add(new class extends OrditoProjectService {
+			override get editable(): boolean { return false; }
+		}(storage, files, dialogs, documents.textFiles, documents.textModels, workspaceContext, projectDialogs));
+		await project.openModelResource(resource);
+		project.showDiagram('c4.l2');
+		assert.strictEqual(project.openC4DrillDown('c4.l2', 'container.store'), false);
+		assert.strictEqual(project.openC4DrillDown('c4.l2', 'container.api'), true);
+		assert.deepStrictEqual([project.activeView?.id, project.dirty, project.model], ['c4.l3', false, blueprintFixture]);
+	});
+
+	test('C4 drill-down rejects stale sources, unrelated destinations and unavailable semantic levels', async () => {
+		await files.writeFile(resource, VSBuffer.fromString(JSON.stringify(blueprintFixture)));
+		const project = disposables.add(new OrditoProjectService(storage, files, dialogs, documents.textFiles, documents.textModels, workspaceContext, projectDialogs));
+		await project.openModelResource(resource);
+		project.showDiagram('c4.l2');
+		const attempts = [
+			project.openC4DrillDown('c4.l1', 'system.shop'),
+			project.openC4DrillDown('c4.l2', 'container.store', 'c4.l3'),
+			project.openC4DrillDown('c4.l2', 'container.api', 'removed.view'),
+			project.openC4DrillDown('c4.l2', 'system.payments')
+		];
+		project.showHome(); attempts.push(project.openC4DrillDown('c4.l2', 'container.store'));
+		assert.deepStrictEqual([attempts, project.dirty, project.model], [[false, false, false, false, false], false, blueprintFixture]);
+	});
+
+	test('C4 context drill-down creates only its governed system boundary when containers are missing', async () => {
+		const model = structuredClone(blueprintFixture);
+		model.views = model.views.filter(view => view.id !== 'c4.l2');
+		await files.writeFile(resource, VSBuffer.fromString(JSON.stringify(model)));
+		const project = disposables.add(new OrditoProjectService(storage, files, dialogs, documents.textFiles, documents.textModels, workspaceContext, projectDialogs));
+		await project.openModelResource(resource);
+		project.showDiagram('c4.l1');
+		assert.strictEqual(project.openC4DrillDown('c4.l1', 'system.shop'), true);
+		assert.deepStrictEqual({ ...project.activeView!, id: 'generated' }, {
+			id: 'generated', name: 'Shop Containers', kind: 'c4Container', subjectId: 'system.shop', contextIds: [],
+			nodes: [{ elementId: 'system.shop', x: 0, y: 0 }], relationIds: []
+		});
+	});
+
 	test('a new workspace restores its project and resolves imported snapshots to the source root', async () => {
 		const folder = URI.parse('test:/project with spaces');
 		await files.writeFile(URI.joinPath(folder, '.ordito', 'model.json'), VSBuffer.fromString(JSON.stringify(checkoutModel)));

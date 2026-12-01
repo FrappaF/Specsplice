@@ -26,6 +26,7 @@ export function createImportScenarios(harness: SmokeHarness) {
 		await mkdir(bin);
 		await writeFile(counter, '0');
 		await writeFile(path.join(bin, 'codex'), `#!${process.execPath}\nimport {readFileSync,writeFileSync,writeSync} from 'node:fs';
+const {withFixtureC4Scaffold,plannedDiagramReply}=await import(${JSON.stringify(path.join(root, 'ordito/code-import/test/compact-diagram-fixture.mjs'))});
 const record=JSON.parse(readFileSync(${JSON.stringify(recordsPath)},'utf8')).find(item=>item.case==='todo-rails');
 const args=process.argv.slice(2);
 if(args[0]==='login'&&args[1]==='status'){writeSync(1,'Logged in using ChatGPT (simulated)');process.exit(0);}
@@ -33,7 +34,8 @@ if(args[0]!=='exec'){process.exit(1);}
 const input=readFileSync(0,'utf8'), context=JSON.parse(input.slice(input.indexOf('\\n')+1));
 if(context.step!=='diagram'){writeFileSync(${JSON.stringify(path.join(evidence, 'semantic-todo-context.json'))},JSON.stringify(context));}
 writeFileSync(${JSON.stringify(counter)},String(Number(readFileSync(${JSON.stringify(counter)},'utf8'))+1));
-writeFileSync(args[args.indexOf('--output-last-message')+1],JSON.stringify({...context.step!=='diagram'?{notation:{elements:[],relations:[]}}:{},...record.calls.find(item=>item.step===context.step&&item.diagramKey===(context.diagram?.key??null)).response}));
+const value=context.step!=='diagram'?withFixtureC4Scaffold(context,{notation:{elements:[],relations:[]},...record.calls[0].response}):context.diagram.key.startsWith('fixture-')?plannedDiagramReply(context):record.calls.find(item=>item.step===context.step&&item.diagramKey===context.diagram.key).response;
+writeFileSync(args[args.indexOf('--output-last-message')+1],JSON.stringify(value));
 writeSync(1,JSON.stringify({type:'turn.completed',usage:{input_tokens:500,output_tokens:200}})+'\\n');
 `);
 		await chmod(path.join(bin, 'codex'), 0o700);
@@ -60,7 +62,7 @@ writeSync(1,JSON.stringify({type:'turn.completed',usage:{input_tokens:500,output
 		await widget.getByText('Model for Diagrams', { exact: true }).waitFor();
 		if (await widget.locator('.quick-input-list-row .label-name').first().isVisible()) { await window.keyboard.press('Enter'); } else { await enterValue(window, 'Model for Diagrams', 'economical-todo-model'); }
 		await window.locator('.monaco-dialog-box').getByRole('button', { name: 'Propose Diagrams', exact: true }).click();
-		const generate = window.locator('.monaco-dialog-box').getByRole('button', { name: 'Generate 4 Diagrams', exact: true });
+		const generate = window.locator('.monaco-dialog-box').getByRole('button', { name: 'Generate 6 Diagrams', exact: true });
 		await generate.waitFor({ timeout: 90000 });
 		await window.screenshot({ path: path.join(evidence, 'diagram-plan-review.png') });
 		await window.locator('.monaco-dialog-box').getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -70,11 +72,11 @@ writeSync(1,JSON.stringify({type:'turn.completed',usage:{input_tokens:500,output
 		await generate.click();
 		await shell.getByRole('region', { name: `Diagram: ${record.calls[0].response.plan[0].name}`, exact: true }).waitFor({ timeout: 90000 });
 		await (await codeAction(window, 'Update Code', false)).waitFor();
-		assert.equal(await readFile(counter, 'utf8'), String(record.calls.length));
+		assert.equal(await readFile(counter, 'utf8'), String(record.calls.length + 2));
 		const pointer = JSON.parse(await readFile(path.join(sourceRoot, '.ordito/code-project.json'), 'utf8'));
 		const model = JSON.parse(await readFile(path.join(sourceRoot, '.ordito/imports', pointer.active, 'model.ordito.json'), 'utf8'));
-		assert.deepEqual(model.views.map((view: ModelView) => view.kind), ['structure', 'activity', 'sequence', 'state']);
-		assert.ok(model.views.every((view: ModelView) => view.nodes.length >= 2 && view.relationIds.length));
+		assert.deepEqual(model.views.map((view: ModelView) => view.kind), ['structure', 'c4Container', 'c4Component', 'activity', 'sequence', 'state']);
+		assert.ok(model.views.every((view: ModelView) => view.nodes.length >= 2 && (view.kind === 'c4Container' || view.kind === 'c4Component' || view.relationIds.length)));
 		for (const view of model.views) {
 			await chooseOrditoDiagram(window, view.name);
 			await shell.getByRole('button', { name: 'Fit Diagram', exact: true }).click();
@@ -82,9 +84,9 @@ writeSync(1,JSON.stringify({type:'turn.completed',usage:{input_tokens:500,output
 			assert.equal(await shell.locator('svg path[data-relation-id]:not(.ordito-connection-hit)').count(), view.relationIds.length);
 			await window.screenshot({ path: path.join(evidence, `planned-${view.kind}.png`) });
 		}
-		await writeFile(path.join(evidence, 'semantic-todo-results.json'), JSON.stringify({ provider: 'replay-recorded-real-cli-output', paidCalls: 0, replayedCalls: record.calls.length, planReviewedBeforeViews: true, declinedPlanResumed: true, types: model.views.map((view: ModelView) => view.kind), allApprovedViewsPresent: true }, null, 2));
+		await writeFile(path.join(evidence, 'semantic-todo-results.json'), JSON.stringify({ provider: 'recorded-behavior-with-authored-c4-fixture', paidCalls: 0, replayedCalls: record.calls.length, authoredC4Calls: 2, planReviewedBeforeViews: true, declinedPlanResumed: true, types: model.views.map((view: ModelView) => view.kind), allApprovedViewsPresent: true }, null, 2));
 		await harness.app.close(); harness.app = undefined;
-		console.log('PASS: recorded real model proposal is reviewed before generation, cancel/resume preserves the plan, all four approved diagram types render in the desktop canvas.');
+		console.log('PASS: recorded behavior with an authored C4 fixture is reviewed before generation, cancel/resume preserves the plan, all six approved diagram types render in the desktop canvas.');
 	}
 
 	async function checkGeneratedDiagrams() {
@@ -229,13 +231,13 @@ writeSync(1,JSON.stringify({type:'turn.completed',usage:{input_tokens:100,output
 			assert.equal((await snapshot()).folder, original);
 			await shell.getByRole('button', { name: 'Build Diagrams with AI', exact: true }).click();
 			await window.locator('.monaco-dialog-box').getByRole('button', { name: 'Propose Diagrams', exact: true }).click();
-			await window.locator('.monaco-dialog-box').getByRole('button', { name: 'Generate 2 Diagrams', exact: true }).click();
+			await window.locator('.monaco-dialog-box').getByRole('button', { name: 'Generate 4 Diagrams', exact: true }).click();
 			await shell.getByRole('region', { name: 'Diagram: Purchasing Overview', exact: true }).waitFor({ timeout: 90000 });
 			assert.equal(await shell.locator('.ordito-properties').count(), 0);
 			assert.equal(await (await codeAction(window, 'Chat with Codex')).isEnabled(), true);
 			assert.equal(await shell.getByRole('button', { name: 'Implement Feature', exact: true }).isVisible(), false);
 			const generated = await snapshot();
-			assert.equal(generated.model.views.length, 2);
+			assert.equal(generated.model.views.length, 4);
 			assert.ok(generated.model.semantics.elements.some((item: SemanticElement) => item.kind === 'feature'));
 			await chooseOrditoDiagram(window, 'Purchase Flow');
 			await shell.locator('.ordito-canvas').getByRole('button', { name: 'checkout', exact: true }).click();
@@ -272,7 +274,7 @@ writeSync(1,JSON.stringify({type:'turn.completed',usage:{input_tokens:100,output
 			await shell.getByRole('button', { name: 'Resume Diagrams', exact: true }).click();
 			await window.locator('.monaco-dialog-box').getByRole('button', { name: 'Propose Diagrams', exact: true }).click();
 
-			await window.locator('.monaco-dialog-box').getByRole('button', { name: 'Generate 2 Diagrams', exact: true }).click();
+			await window.locator('.monaco-dialog-box').getByRole('button', { name: 'Generate 4 Diagrams', exact: true }).click();
 			await shell.getByRole('region', { name: 'Diagram: Purchase Flow', exact: true }).waitFor({ timeout: 90000 });
 			await (await codeAction(window, 'Update Diagrams from Codebase', false)).waitFor({ timeout: 90000 });
 			await shell.locator('.ordito-workflow').waitFor({ state: 'hidden' });
@@ -281,7 +283,8 @@ writeSync(1,JSON.stringify({type:'turn.completed',usage:{input_tokens:100,output
 			await shell.locator('.ordito-node').getByText('Accept Non-Negative Payments', { exact: true }).waitFor();
 			await window.screenshot({ path: path.join(evidence, 'diagram-workflow.png') });
 			const final = await snapshot();
-			assert.equal(final.model.views.length, 2);
+			assert.equal(final.model.views.length, 4);
+			assert.deepEqual(final.model.views.filter((view: ModelView) => view.kind === 'c4Container' || view.kind === 'c4Component').map((view: ModelView) => [view.kind, view.nodes.length]), [['c4Container', 2], ['c4Component', 2]]);
 			assert.equal(validateSemanticModel(final.model).filter(item => item.severity === 'error').length, 0);
 			assert.ok(final.model.semantics.elements.some((item: SemanticElement) => item.name === 'reviewedPurchase'));
 			await writeFile(path.join(evidence, 'diagram-workflow-results.json'), JSON.stringify({ importSteps: 2, diagrams: final.model.views.length, primaryActions: ['Diagram Picker', 'Code: Update Code', 'Code: Chat with Codex', 'Code: Update Diagrams from Codebase'], inspectorInitiallyHidden: true, directFirstSetup: true, codexModalReset: true, automaticRefresh: true, activeDiagramPreserved: true, cancelledBeforeInference: true, failedGenerationResumed: true, modelToCode: true, codeToModel: true, codeToModelVisibleChange: true, provider: 'simulated-original-cli', diagramProtocol: 'legacy', defaultExplorationUiVerified: true, incrementalEndToEnd: false }, null, 2));
@@ -298,7 +301,7 @@ writeSync(1,JSON.stringify({type:'turn.completed',usage:{input_tokens:100,output
 		if (await widget.locator('.quick-input-list-row .label-name').first().isVisible()) { await window.keyboard.press('Enter'); }
 		else { await enterValue(window, 'Model for Diagrams', 'simulated-economical-model'); }
 		await window.locator('.monaco-dialog-box').getByRole('button', { name: 'Propose Diagrams', exact: true }).click();
-		await window.locator('.monaco-dialog-box').getByRole('button', { name: 'Generate 2 Diagrams', exact: true }).click();
+		await window.locator('.monaco-dialog-box').getByRole('button', { name: 'Generate 4 Diagrams', exact: true }).click();
 		await shell.getByRole('region', { name: 'Diagram: Purchasing Overview', exact: true }).waitFor({ timeout: 90000 });
 		const initial = await snapshot();
 		assert.ok(initial.state.semantic.dependencies.length >= 1);
