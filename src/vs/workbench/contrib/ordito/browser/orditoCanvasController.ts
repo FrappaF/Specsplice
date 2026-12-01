@@ -1,5 +1,5 @@
 import * as dom from '../../../../base/browser/dom.js';
-import { DisposableStore, Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
+import { DisposableStore, Disposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { ModelView, SemanticModel } from '../common/modelTypes.js';
 import { OrditoProjectService } from './orditoProjectService.js';
@@ -66,6 +66,73 @@ export class OrditoCanvasController extends Disposable {
 
 	private connectionPreview: { listeners: DisposableStore; update: () => void } | undefined;
 
+	private readonly drillDownAnimation = this._register(new MutableDisposable());
+	private readonly drillDownNodes = new Map<string, HTMLElement>();
+
+	/** Associate the semantic subject with its node for this render's lifetime. */
+	registerDrillDownNode(elementId: string, node: HTMLElement): void {
+		this.drillDownNodes.set(elementId, node);
+		this.interactions.add(toDisposable(() => this.drillDownNodes.delete(elementId)));
+	}
+
+	/** Cancel visual navigation without changing the saved camera of either diagram. */
+	cancelDrillDown(): void {
+		this.drillDownAnimation.clear();
+	}
+
+	private async animateDrillDownContent(content: HTMLElement, frames: Keyframe[], duration: number, retain = false): Promise<boolean> {
+		if (this._store.isDisposed) { return false; }
+		if (this.reducedMotion() || typeof content.animate !== 'function') { return true; }
+		let animation: Animation;
+		try { animation = content.animate(frames, { duration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'both' }); }
+		catch { return true; }
+		const disposable = toDisposable(() => animation.cancel());
+		this.drillDownAnimation.value = disposable;
+		let completed = false;
+		try {
+			await animation.finished;
+			completed = this.drillDownAnimation.value === disposable && this.canvasContent === content && content.isConnected;
+			return completed;
+		} catch {
+			return false;
+		} finally {
+			if (this.drillDownAnimation.value === disposable && (!completed || !retain)) { this.drillDownAnimation.clear(); }
+		}
+	}
+
+	/** Move toward the chosen container while retaining its diagram's original viewport. */
+	async animateDrillDown(elementId: string): Promise<boolean> {
+		this.cancelDrillDown();
+		const content = this.canvasContent, viewport = this.canvasViewport;
+		const node = this.drillDownNodes.get(elementId);
+		const visible = this.visibleViewport();
+		if (!content || !viewport || !node || !visible) { return true; }
+		const bounds = node.getBoundingClientRect(), parentBounds = viewport.getBoundingClientRect();
+		const center = { x: visible.x + visible.width / 2, y: visible.y + visible.height / 2 };
+		const world = { x: (bounds.left + bounds.width / 2 - parentBounds.left - this.camera.x) / this.zoom, y: (bounds.top + bounds.height / 2 - parentBounds.top - this.camera.y) / this.zoom };
+		const factor = Math.max(1.6, Math.min(3, visible.width * 0.72 / Math.max(1, bounds.width), visible.height * 0.72 / Math.max(1, bounds.height)));
+		const zoom = this.zoom * factor;
+		return this.animateDrillDownContent(content, [
+			{ transform: `translate(${this.camera.x}px, ${this.camera.y}px) scale(${this.zoom})`, opacity: 1 },
+			{ transform: `translate(${center.x - world.x * zoom}px, ${center.y - world.y * zoom}px) scale(${zoom})`, opacity: 0 }
+		], 300, true);
+	}
+
+	/** Reveal the destination around the viewport center after the diagram has been rendered. */
+	finishDrillDown(direction: 'in' | 'out'): void {
+		this.cancelDrillDown();
+		const content = this.canvasContent, visible = this.visibleViewport();
+		if (!content || !visible) { return; }
+		const center = { x: visible.x + visible.width / 2, y: visible.y + visible.height / 2 };
+		const factor = direction === 'in' ? 0.84 : 1.16;
+		const x = center.x + (this.camera.x - center.x) * factor;
+		const y = center.y + (this.camera.y - center.y) * factor;
+		void this.animateDrillDownContent(content, [
+			{ transform: `translate(${x}px, ${y}px) scale(${this.zoom * factor})`, opacity: 0 },
+			{ transform: `translate(${this.camera.x}px, ${this.camera.y}px) scale(${this.zoom})`, opacity: 1 }
+		], 220);
+	}
+
 	private visibleViewport(): { x: number; y: number; width: number; height: number } | undefined {
 		if (!this.canvasViewport) { return undefined; }
 		const viewport = this.canvasViewport.getBoundingClientRect();
@@ -87,6 +154,7 @@ export class OrditoCanvasController extends Disposable {
 	}
 
 	applyCamera(): void {
+		this.cancelDrillDown();
 		if (!this.canvasContent || !this.canvasViewport) { return; }
 		this.canvasContent.style.transform = `translate(${this.camera.x}px, ${this.camera.y}px) scale(${this.camera.zoom})`;
 		this.canvasViewport.style.backgroundPosition = `${this.camera.x}px ${this.camera.y}px`;
@@ -265,7 +333,8 @@ export class OrditoCanvasController extends Disposable {
 		private readonly host: OrditoCanvasControllerHost,
 		private readonly controls: OrditoControls,
 		private readonly project: OrditoProjectService,
-		storageService: IStorageService
+		storageService: IStorageService,
+		private readonly reducedMotion: () => boolean = () => dom.getWindow(host.root).matchMedia('(prefers-reduced-motion: reduce)').matches
 	) {
 		super();
 		try {

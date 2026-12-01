@@ -367,6 +367,14 @@ Add **Communication** from “Checkout” to “Outcome Log” named “records 
 
 **L4 check.** Save and click **Fit Diagram**. Each container has “Marketplace” as its owner and a declared role. The four components belong to the API. “Checkout Contract” is the API contract provided by “Checkout.” Drag a card to adjust the layout. Use the ownership form to change the declared structure.
 
+#### Explore C4 levels on the canvas
+
+In a C4 container diagram, use the zoom button on a container to **Explore Components**, or focus the container and press **Alt+Enter**. Specsplice zooms toward the container and opens its component diagram. If several component diagrams exist for that container, choose the one to open. In a context diagram, the same control on a governed system opens its containers.
+
+If the detail diagram is missing, an editable project creates a new view with only the subject boundary and no components or relationships. **Add Element** creates components owned by that container; **Add Existing Element** lets you include existing definitions. Creation participates in **Undo**, **Redo**, and the usual save workflow. Read-only projects can open existing details but cannot create missing views. This navigation uses scoped C4 views in model versions 4 and 5; opening an older model does not upgrade it automatically.
+
+Use **Back to …** above the canvas to return to the exact source diagram, with its previous position and zoom. This also works when exploring context, containers, and components in succession. Keyboard focus returns to the source node. The transition respects your system's reduced-motion preference; editing, changing views, or panning during the departure cancels it.
+
 ### L5. Define entities, columns, and references with forms
 
 The C4 views assign responsibilities and identify storage. Now define the data that checkout and returns need. Use an entity–relationship diagram to describe its meaning and relationships, then design tables and keys in the physical schema. Keeping these levels separate lets you discuss the rule that a return refers to an existing order before choosing how to store the reference.

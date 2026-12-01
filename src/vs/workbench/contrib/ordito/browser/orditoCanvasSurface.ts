@@ -28,6 +28,7 @@ import { OrditoCanvasController } from './orditoCanvasController.js';
 import { getEditableScenario, getProjectedInteraction, getViewSelectionIds } from '../common/visualNavigation.js';
 import { type BlueprintEditMode } from './orditoBlueprintEditing.js';
 import { editOrditoConnectionDetails } from './orditoRelationForm.js';
+import { resolveC4DrillDown } from '../common/modelBlueprint.js';
 
 
 interface OrditoCanvasSurfaceHost {
@@ -61,9 +62,76 @@ export class OrditoCanvasSurface {
 
 	pendingConnection: { from: string; kind: RelationKind; viewId: string; version: string } | undefined;
 
+	private drillingDown = false;
+	private drillPath: { project: string; from: string; to: string; elementId: string }[] = [];
+
+	private get drillProject(): string { return `${this.project.modelUri?.toString() ?? 'demo'}:${this.project.model.id}`; }
+
+	/** Keep a return path only while the user is exploring the same C4 branch. */
+	private drillParent() {
+		const index = this.drillPath.findLastIndex(entry => entry.project === this.drillProject && entry.to === this.project.activeView?.id && this.project.model.views.some(view => view.id === entry.from));
+		this.drillPath = this.drillPath.slice(0, index + 1);
+		return this.drillPath.at(-1);
+	}
+
+	/** Navigation reuses semantic views; only a missing destination changes the document. */
+	async drillDown(elementId: string): Promise<void> {
+		const source = this.project.activeView;
+		const target = source && resolveC4DrillDown(this.project.model, source.id, elementId);
+		if (this.drillingDown || this.pendingConnection || !source || !target || !target.views.length && !this.project.editable) { return; }
+		this.drillingDown = true;
+		const project = this.drillProject, version = this.project.documentVersion;
+		const current = () => this.drillProject === project && this.project.documentVersion === version && this.project.section === 'diagram' && this.project.activeView?.id === source.id;
+		try {
+			const selected = target.views.length > 1 ? await this.quick.pick(target.views.map(view => ({ label: view.name, description: viewLabels[view.kind], view })), { title: localize('ordito.c4.chooseDiagram', "Choose a Diagram for {0}", target.subject.name) }) : undefined;
+			if (target.views.length > 1 && !selected || !current()) { return; }
+			if (!await this.canvas.animateDrillDown(elementId) || !current()) { return; }
+			const visited = new Set(this.canvas.cameras.keys());
+			const path = [...this.drillPath];
+			if (!this.project.openC4DrillDown(source.id, elementId, selected?.view.id)) { return; }
+			this.drillPath = [...path, { project, from: source.id, to: this.project.activeView!.id, elementId }];
+			this.inspectorOpen = false;
+			this.relationSelection = undefined;
+			this.host.render();
+			if (this.canvas.cameraKey && !visited.has(this.canvas.cameraKey)) { this.canvas.fitDiagram(); }
+			this.controls.focusTarget('canvas');
+			this.canvas.finishDrillDown('in');
+		} finally {
+			if (this.project.activeView?.id === source.id) { this.canvas.cancelDrillDown(); }
+			this.drillingDown = false;
+		}
+	}
+
+	private returnFromDrillDown(): void {
+		const parent = this.drillParent();
+		if (!parent || this.drillingDown) { return; }
+		this.drillPath.pop();
+		this.project.showDiagram(parent.from);
+		this.project.selectElement(parent.elementId);
+		this.inspectorOpen = false;
+		this.relationSelection = undefined;
+		this.host.render();
+		const camera = { ...this.canvas.camera };
+		this.controls.focusTarget(`node:${parent.elementId}`);
+		// Returning to a node must not let focus reveal override the source viewport.
+		this.canvas.camera = camera;
+		this.canvas.applyCamera();
+		this.canvas.finishDrillDown('out');
+	}
+
 	renderCanvasMenus(parent: HTMLElement, view: ModelView): void {
 		const menu = this.canvas.floatingMenu = dom.append(parent, dom.$('nav.ordito-floating-menu'));
 		menu.setAttribute('aria-label', localize('ordito.canvasActions', "Canvas Actions"));
+		const parentView = this.drillParent();
+		if (parentView) {
+			const name = this.project.model.views.find(view => view.id === parentView.from)!.name;
+			const back = this.host.button(menu, localize('ordito.c4.back', "Back to {0}", name), () => this.returnFromDrillDown(), 'c4-back');
+			prependOrditoIcon(back, Codicon.arrowLeft);
+		}
+		if (view.subjectId && ['c4Context', 'c4Container', 'c4Component'].includes(view.kind)) {
+			const subject = this.project.model.semantics.elements.find(element => element.id === view.subjectId);
+			if (subject) { dom.append(menu, dom.$('span.ordito-canvas-title')).textContent = localize('ordito.c4.scope', "{0} · {1}", viewLabels[view.kind], subject.name); }
+		}
 		const interaction = getProjectedInteraction(this.project.model, view);
 		const scenario = getEditableScenario(this.project.model, view);
 		if (this.project.editable && (!interaction || scenario)) {
@@ -204,6 +272,12 @@ export class OrditoCanvasSurface {
 		parent.setAttribute('aria-roledescription', localize('ordito.infiniteCanvas', "Infinite Diagram Canvas"));
 		this.canvas.installPan(parent);
 		const interaction = getProjectedInteraction(model, view);
+		if (view.subjectId && view.kind === 'c4Component' && view.nodes.every(node => node.elementId === view.subjectId)) {
+			const empty = dom.append(parent, dom.$('p.ordito-empty-canvas.ordito-c4-empty', { role: 'status' }));
+			empty.textContent = this.project.editable
+				? localize('ordito.c4.emptyComponents', "No components yet. Use Add Element to design the inside of this container.")
+				: localize('ordito.c4.emptyComponentsReadonly', "This container has no components in this diagram yet.");
+		}
 		if (!view.nodes.length && !interaction) {
 			this.canvas.canvasContent = dom.append(dom.append(parent, dom.$('.ordito-canvas')), dom.$('.ordito-canvas-content'));
 			this.canvas.worldBounds = { x: 0, y: 0, width: 1, height: 1 };
@@ -415,6 +489,7 @@ export class OrditoCanvasSurface {
 			const isDeploymentHeader = isBoundary && element.kind === 'deploymentNode';
 			const button = this.host.button(canvas, element.name, () => { if (this.pendingConnection) { return this.finishConnection(element.id); } else { this.inspectorOpen = true; this.relationSelection = undefined; this.project.selectElement(element.id); this.host.render(); } return undefined; }, `node:${element.id}`);
 			button.classList.add('ordito-node');
+			button.dataset.elementId = element.id;
 			button.classList.toggle('is-boundary', isBoundary);
 			button.dataset.kind = elementLabels[element.kind];
 			button.setAttribute('aria-label', element.name);
@@ -442,6 +517,30 @@ export class OrditoCanvasSurface {
 			this.installContextMenu(button, (x, y) => this.elementMenu(element.id, x, y));
 			registerConnectionNode(element.id, button, position.outline);
 			if (this.project.editable) { this.canvas.installNodeEditing(button, view, element.id, model, isBoundary); }
+			const drill = !this.pendingConnection && resolveC4DrillDown(model, view.id, element.id);
+			if (drill) {
+				this.canvas.registerDrillDownNode(element.id, button);
+				const label = drill.kind === 'c4Component' ? localize('ordito.c4.exploreComponents', "Explore Components") : localize('ordito.c4.exploreContainers', "Explore Containers");
+				const available = this.project.editable || drill.views.length > 0;
+				button.classList.add('has-c4-drilldown');
+				const unavailable = localize('ordito.c4.readonlyMissing', "No detail diagram exists. Open an editable project to create it.");
+				button.setAttribute('aria-description', available
+					? localize('ordito.c4.nodeHelp', "{0}. {1}: Alt+Enter.", button.getAttribute('aria-description'), label)
+					: localize('ordito.c4.nodeUnavailable', "{0}. {1}", button.getAttribute('aria-description'), unavailable));
+				if (available) { button.setAttribute('aria-keyshortcuts', 'Alt+Enter'); }
+				this.canvas.interactions.add(dom.addDisposableListener(button, 'keydown', (event: KeyboardEvent) => {
+					if (event.key === 'Enter' && event.altKey) {
+						event.preventDefault(); event.stopPropagation();
+						if (available) { this.runAction(() => this.drillDown(element.id)); }
+					}
+				}));
+				const explore = this.host.iconButton(canvas, localize('ordito.c4.exploreSubject', "{0}: {1}", label, element.name), Codicon.zoomIn, () => this.drillDown(element.id), `c4-drill:${element.id}`);
+				explore.classList.add('ordito-c4-drilldown');
+				explore.style.left = `${position.x + position.width - 36}px`;
+				explore.style.top = `${position.y + 8}px`;
+				explore.disabled = !available;
+				if (!available) { explore.setAttribute('aria-description', unavailable); }
+			}
 		}
 		// Keep the historical node-first tab order, followed by keyboard-accessible connections.
 		canvas.appendChild(svg);
