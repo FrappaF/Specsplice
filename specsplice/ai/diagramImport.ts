@@ -329,7 +329,8 @@ export async function prepareDiagramImport(previous: ImportSnapshot, next: CodeI
 	if (resume) {
 		const job = await readDiagramJob(next.sourceRoot, resume);
 		if (job.strategy !== (planned ? 'planned-v1' : 'compact-v4')) { throw new Error('This diagram job uses an older evidence contract. Choose Start Again for compact coverage; completed diagrams remain available'); }
-		if (job.snapshotHash !== previous.inputHash || job.inventoryHash !== inventoryHash || job.sourceRevision !== next.revision || !isDeepStrictEqual(config, job.config) || job.status === 'complete') { throw new Error('Diagram job is stale; prepare a new interpretation'); }
+		if (job.snapshotHash !== previous.inputHash || job.inventoryHash !== inventoryHash || job.sourceRevision !== next.revision || !isDeepStrictEqual({ ...config, reasoningEffort: undefined }, { ...job.config, reasoningEffort: undefined }) || job.status === 'complete') { throw new Error('Diagram job is stale; prepare a new interpretation'); }
+		job.config = config;
 		job.feedback = job.error?.slice(0, 1200); job.approval = undefined; job.status = job.plan && !job.planApproved ? 'plan' : 'ready'; job.error = undefined; job.questions = []; job.clarification = clarification.slice(0, 8000);
 		await save(job); return job;
 	}

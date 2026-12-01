@@ -10,6 +10,7 @@ const { importCode } = await import('../../code-import/importCode.ts');
 const { createTypeScriptBundle } = await import('../../code-import/typescriptSemantic.ts');
 const { applyScipBundles } = await import('../../code-import/scip.ts');
 const { defaultScope } = await import('../../code-import/sourceScope.ts');
+const { readDiagramJob } = await import('../../ai/diagramImport.ts');
 // Existing code-evidence scenarios now include an explicit structured AI proposal.
 // The provider is simulated; tests still traverse the production validation/publication boundary.
 const engine = createCodeEngine({ async complete(_config, prompt) {
@@ -35,6 +36,15 @@ async function workspace(t, files) {
 test('native boundary advertises the semantic diagram and code update protocol', () => {
 	assert.deepEqual(codeBridgeProtocol, { version: specspliceCodeProtocolVersion, operations: ['collaboration', 'diagramChat', 'exploration', 'codeUpdate', 'import', 'inspect', 'preview', 'history', 'undoSync', 'recoverSync', 'apply', 'reconciliationPrepare', 'reconciliationPropose', 'diagramPrepare', 'diagramStep', 'diagramApprovePlan', 'restore', 'source'] });
 });
+test('a saved legacy diagram job can resume with a different reasoning effort', async t => {
+	const root = await workspace(t, { 'app.py': 'def start():\n    return 1\n' });
+	const { snapshot } = await call({ operation: 'import', root, syntaxOnly: true });
+	const request = { operation: 'diagramPrepare', snapshot, config: JSON.stringify(config) };
+	const job = await call(request);
+	const resumed = await call({ ...request, resume: job.id, config: JSON.stringify({ ...config, reasoningEffort: 'high' }) });
+	assert.deepEqual([resumed.id, resumed.completed, (await readDiagramJob(root, job.id)).config.reasoningEffort], [job.id, job.completed, 'high']);
+	await assert.rejects(call({ ...request, resume: job.id, config: JSON.stringify({ ...config, model: 'other' }) }), /stale/);
+});
 test('code update dispatches only the saved delta in one writable provider turn', { skip: process.platform === 'win32' }, async t => {
 	const root = await workspace(t, { 'orders.mjs': 'export const currency = "EUR";\n' });
 	const context = {
@@ -56,6 +66,7 @@ assert.deepEqual(JSON.parse(prompt.split('Saved model changes:\\n')[1]), ${JSON.
 const result = { outcome: 'already-aligned', text: 'The source already uses EUR.' };
 if (args[0] === 'exec') {
 	assert.ok(args.includes('--ephemeral') && args.includes('mcp_servers={}') && !args.some(arg => arg.startsWith('mcp_servers.specsplice.')));
+	assert.ok(args.includes('model_reasoning_effort="high"'));
 	assert.equal(value('--sandbox'), 'workspace-write');
 	assert.deepEqual(JSON.parse(fs.readFileSync(value('--output-schema'), 'utf8')).required, ['outcome', 'text']);
 	console.log(JSON.stringify({ type: 'turn.started' }));
@@ -64,6 +75,7 @@ if (args[0] === 'exec') {
 	console.log(JSON.stringify({ type: 'turn.completed' }));
 } else {
 	assert.ok(args.includes('--no-session-persistence') && args.includes('--strict-mcp-config'));
+	if (value('--model') !== 'invalid-result') { assert.equal(value('--effort'), 'high'); }
 	assert.equal(value('--output-format'), 'stream-json');
 	assert.deepEqual(JSON.parse(value('--mcp-config')), { mcpServers: {} });
 	assert.deepEqual(JSON.parse(value('--json-schema')).required, ['outcome', 'text']);
@@ -74,7 +86,7 @@ if (args[0] === 'exec') {
 `, { mode: 0o700 });
 	const request = { operation: 'codeUpdate', requestId: 'mercato-delta', root, config: '', context: JSON.stringify(context) };
 	for (const provider of ['codex', 'claude']) {
-		request.config = JSON.stringify({ ...config, provider, executable });
+		request.config = JSON.stringify({ ...config, provider, executable, reasoningEffort: 'high' });
 		const events = [];
 		assert.deepEqual(JSON.parse(await engine.execute(JSON.stringify(request), undefined, event => events.push(event))), { outcome: 'already-aligned', text: 'The source already uses EUR.' });
 		assert.deepEqual(events, [

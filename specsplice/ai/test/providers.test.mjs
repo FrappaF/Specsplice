@@ -14,11 +14,12 @@ test('Codex uses the original CLI, stdin, read-only workspace and structured fin
 		await writeFile(args[args.indexOf('--output-last-message') + 1], '{"answer":true}');
 		return { code: 0, stdout: JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 7, output_tokens: 9 } }), stderr: 'never forwarded' };
 	});
-	const result = await provider.complete(config, 'explicit context', { type: 'object' });
+	const result = await provider.complete({ ...config, reasoningEffort: 'xhigh' }, 'explicit context', { type: 'object' });
 	assert.deepEqual(result, { value: { answer: true }, usage: { inputTokens: 7, outputTokens: 9 }, cost: null });
 	assert.equal(invocation.executable, 'codex');
 	assert.equal(invocation.input, 'explicit context');
 	assert.ok(invocation.args.includes('read-only') && invocation.args.includes('shell_tool'));
+	assert.ok(invocation.args.includes('model_reasoning_effort="xhigh"'));
 	assert.ok(['unified_exec', 'multi_agent', 'apps', 'plugins', 'hooks', 'mcp_servers={}'].every(value => invocation.args.includes(value)));
 });
 
@@ -26,9 +27,10 @@ test('Claude uses its login, disables project tools, and does not misrepresent A
 	const provider = createCliProvider(async (executable, args) => {
 		assert.equal(executable, 'claude');
 		assert.equal(args[args.indexOf('--tools') + 1], '');
+		assert.deepEqual(args.slice(args.indexOf('--model') + 2, args.indexOf('--permission-mode')), ['--effort', 'high']);
 		return { code: 0, stdout: JSON.stringify({ type: 'result', subtype: 'success', is_error: false, structured_output: { answer: true }, usage: { input_tokens: 4 }, total_cost_usd: 0.002 }), stderr: '' };
 	});
-	assert.deepEqual(await provider.complete({ ...config, provider: 'claude', executable: 'claude' }, 'context', {}), { value: { answer: true }, usage: { inputTokens: 4, outputTokens: null }, cost: null });
+	assert.deepEqual(await provider.complete({ ...config, provider: 'claude', executable: 'claude', reasoningEffort: 'high' }, 'context', {}), { value: { answer: true }, usage: { inputTokens: 4, outputTokens: null }, cost: null });
 });
 
 test('failed, truncated, refused and malformed CLI responses never become successful output or leak stderr', async () => {

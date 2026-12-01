@@ -35,8 +35,9 @@ import { Extensions as ConfigurationMigrationExtensions, IConfigurationMigration
 import { SpecspliceDiagramLayout } from './specspliceDiagramLayout.js';
 import { IWorkbenchLayoutService, Parts } from '../../../services/layout/browser/layoutService.js';
 import { IConfigurationService, ConfigurationTarget } from '../../../../platform/configuration/common/configuration.js';
-import { defaultDiagramCheckpointTimeoutMinutes, diagramCheckpointReasoningEfforts, maxDiagramCheckpointTimeoutMinutes } from '../common/codeBridge.js';
-import { defaultDiagramCheckpointReasoningEffort, diagramCheckpointReasoningEffortSetting, diagramCheckpointTimeoutSetting, diagramExplorationBudgetSetting } from '../common/diagramExplorationSettings.js';
+import { defaultDiagramCheckpointTimeoutMinutes, maxDiagramCheckpointTimeoutMinutes } from '../common/codeBridge.js';
+import { aiReasoningEffortSetting, cliReasoningEfforts } from '../common/aiReasoningEffort.js';
+import { diagramCheckpointReasoningEffortSetting, diagramCheckpointTimeoutSetting, diagramExplorationBudgetSetting } from '../common/diagramExplorationSettings.js';
 import { defaultProjectDiagramExplorationBudget, maximumDiagramExplorationBudget, minimumDiagramExplorationBudget } from '../common/diagramExplorationBudget.js';
 import { specspliceMetadataNames } from './specspliceProjectFiles.js';
 
@@ -279,6 +280,13 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 		'specsplice.focusDiagrams': { type: 'boolean', default: true, description: localize('specsplice.focusDiagrams', "Keep diagram work focused. IDE tools return when you open another editor or choose Show IDE.") },
 		'specsplice.codeUpdates.suggestAfterSave': { type: 'boolean', default: true, description: localize('specsplice.codeUpdates.suggestAfterSave', "Show an action to update the codebase after saving diagram changes. Update Codebase from Diagrams remains available in the Code tab and Command Palette.") },
 		'specsplice.diagramImport.incremental': { type: 'boolean', default: true, description: localize('specsplice.incremental.setting', "Explore architecture in a persistent Codex conversation with local tools and independent diagram drafts. Disable to use the legacy import pipeline.") },
+		[aiReasoningEffortSetting]: {
+			type: 'string',
+			enum: [...cliReasoningEfforts],
+			default: 'inherit',
+			scope: ConfigurationScope.APPLICATION,
+			description: localize('specsplice.ai.reasoningEffortSetting', "Reasoning effort for coding, reconciliation, and assistant requests sent through the AI CLI. Choose inherit to use the CLI configuration. Native chat has its own model picker.")
+		},
 		[diagramCheckpointTimeoutSetting]: {
 			type: 'integer',
 			minimum: 1,
@@ -289,10 +297,10 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 		},
 		[diagramCheckpointReasoningEffortSetting]: {
 			type: 'string',
-			enum: [...diagramCheckpointReasoningEfforts],
-			default: defaultDiagramCheckpointReasoningEffort,
+			enum: ['auto', ...cliReasoningEfforts],
+			default: 'auto',
 			scope: ConfigurationScope.APPLICATION,
-			description: localize('specsplice.diagram.reasoningEffortSetting', "Reasoning effort for automatic Codex diagram generation, audit, and corrections. Choose inherit to use the Codex CLI configuration.")
+			description: localize('specsplice.diagram.reasoningEffortSetting', "Reasoning effort for diagram generation, audit, and corrections. Auto uses Medium where supported for Codex checkpoints and the CLI configuration for other diagram workflows. Choose inherit to always use the CLI configuration.")
 		},
 		[diagramExplorationBudgetSetting]: {
 			type: 'object',

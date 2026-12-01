@@ -1,10 +1,12 @@
 import { type SpecspliceProjectService } from '../browser/specspliceProjectService.js';
 import { type CancellationToken } from '../../../../base/common/cancellation.js';
 import { type SpecspliceDiagramReview } from '../browser/specspliceAiService.js';
+import { type CliReasoningEffort } from '../common/aiReasoningEffort.js';
 
 export interface CliConfig {
 	version: 1; provider: 'codex' | 'claude'; connection: 'cli'; model: string; executable: string;
 	timeoutMs: number; maxContextBytes: number; maxCalls: number;
+	reasoningEffort?: CliReasoningEffort;
 }
 
 export interface PreparedReview { reviewId: string; request: { snapshot: string }; context: { sources: { file: string }[] } }

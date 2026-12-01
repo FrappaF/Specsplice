@@ -51,12 +51,21 @@ export class SpecspliceWorkflowContent {
 			[localize('specsplice.ai.refresh', "Refresh Account and Models"), () => this.ai.refreshConnection()]
 		] as const) { this.host.button(account, label, () => action().catch(error => this.notifications.error(specspliceErrorNotification(error, 'ai', this.project.model)))).disabled = this.ai.busy || this.code.busy; }
 		const requests = this.group(parent, localize('specsplice.ai.requestSettings', "AI Requests"), this.ai.requestStatus);
+		const requestEffort = dom.$('p');
+		requestEffort.textContent = this.ai.reasoningEffortStatus(false);
+		requests.before(requestEffort);
+		this.host.button(requests, localize('specsplice.ai.setRequestEffort', "Set AI Reasoning Effort"), () => this.ai.configureReasoningEffort(false).catch(error => this.notifications.error(specspliceErrorNotification(error, 'ai', this.project.model))), 'ai-reasoning-effort').disabled = this.ai.busy || this.code.busy;
+		this.host.paragraph(requests, localize('specsplice.ai.nativeChatEffortHint', "In native chat, use the model picker to set reasoning effort."));
 		this.host.button(requests, localize('specsplice.ai.requestBudget', "Configure AI Request Budget"), () => this.ai.configureRequestBudget().catch(error => this.notifications.error(specspliceErrorNotification(error, 'ai', this.project.model)))).disabled = this.ai.busy || this.code.busy;
 		this.host.paragraph(requests, localize('specsplice.ai.requestBudgetHint', "Changing This Budget Sends No Request. Project Exploration Has a Separate Budget."));
 		const incremental = this.configurationService.getValue<boolean>('specsplice.diagramImport.incremental') !== false;
 		const minutes = getDiagramCheckpointTimeoutMinutes(this.configurationService.getValue(diagramCheckpointTimeoutSetting));
 		const limit = minutes === 1 ? localize('specsplice.diagram.attemptOneMinute', "1 minute per attempt") : localize('specsplice.diagram.attemptMinutes', "{0} minutes per attempt", minutes);
 		const budget = this.group(parent, localize('specsplice.ai.generationSettings', "Diagram Generation"), incremental ? limit : localize('specsplice.ai.generationSettingsHint', "Control How Much Source the Assistant Can Explore While Preparing Diagrams."));
+		const diagramEffort = dom.$('p');
+		diagramEffort.textContent = this.ai.reasoningEffortStatus(true);
+		budget.before(diagramEffort);
+		this.host.button(budget, localize('specsplice.ai.setDiagramEffort', "Set Diagram Reasoning Effort"), () => this.ai.configureReasoningEffort(true).catch(error => this.notifications.error(specspliceErrorNotification(error, 'ai', this.project.model))), 'diagram-reasoning-effort').disabled = this.ai.busy || this.code.busy;
 		if (incremental) {
 			const initial = getProjectDiagramExplorationBudget(this.configurationService.getValue(diagramExplorationBudgetSetting));
 			const summary = dom.$('p');

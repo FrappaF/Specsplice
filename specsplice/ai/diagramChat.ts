@@ -5,7 +5,8 @@ import { ProcessTimeoutError, runProcess } from './process.ts';
 import { readProviderConfig, type ProviderConfig } from './contracts.ts';
 import { readBoundedText } from './io.ts';
 import { diagramSessionInstruction } from '../../src/vs/workbench/contrib/specsplice/common/diagramTools.ts';
-import { type CodeAiProgress, type CodeUpdateResult, type DiagramCheckpointReasoningEffort } from '../../src/vs/workbench/contrib/specsplice/common/codeBridge.ts';
+import { type CodeAiProgress, type CodeUpdateResult } from '../../src/vs/workbench/contrib/specsplice/common/codeBridge.ts';
+import { cliReasoningEffortArgs, type CliReasoningEffort } from '../../src/vs/workbench/contrib/specsplice/common/aiReasoningEffort.ts';
 import { defaultDiagramCheckpointReasoningEffort } from '../../src/vs/workbench/contrib/specsplice/common/diagramExplorationSettings.ts';
 import { diagramCheckpointInstruction, specializedDiagramCheckpointInstruction, type DiagramCheckpoint } from './diagramCheckpoint.ts';
 
@@ -52,7 +53,7 @@ function validateCodeUpdateResult(value: unknown): CodeUpdateResult {
 }
 
 /** Each call is ephemeral; the modal supplies its in-memory transcript and Specsplice supplies project tools. */
-export async function runDiagramChat(root: string, configValue: object, messages: { role: 'user' | 'assistant'; text: string }[], mcp?: { command: string; args: string[] }, signal?: AbortSignal, runner = runProcess, durationMs?: number, progress?: Progress, context?: object, checkpoint: boolean | DiagramCheckpoint['phase'] = false, reasoningEffort: DiagramCheckpointReasoningEffort = defaultDiagramCheckpointReasoningEffort): Promise<{ text: string }> {
+export async function runDiagramChat(root: string, configValue: object, messages: { role: 'user' | 'assistant'; text: string }[], mcp?: { command: string; args: string[] }, signal?: AbortSignal, runner = runProcess, durationMs?: number, progress?: Progress, context?: object, checkpoint: boolean | DiagramCheckpoint['phase'] = false, checkpointReasoningEffort?: CliReasoningEffort): Promise<{ text: string }> {
 	const config = readProviderConfig(configValue);
 	if (!config.maxCalls) { throw new Error('AI requests are disabled. Enable requests in AI Settings.'); }
 	if (!messages.length || messages.length > 60 || messages.some(message => !['user', 'assistant'].includes(message.role) || typeof message.text !== 'string')) { throw new Error('Invalid assistant conversation'); }
@@ -61,7 +62,10 @@ export async function runDiagramChat(root: string, configValue: object, messages
 	const prompt = specialized ? specialized + (context ? '\nSpecsplice checkpoint:\n' + JSON.stringify(context) : '')
 		: (mcp ? diagramSessionInstruction : 'Help the user with this project and its Specsplice model. Read the current model before changing it. Preserve semantic IDs and valid model references. Only change files when the user asks for a change. For diagram-only requests, inspect relevant source and validate the Specsplice diagrams; do not run application test suites, linters or builds unless requested.') + (checkpoint ? '\n\n' + diagramCheckpointInstruction : '') + (context ? '\nSaved project state (resume this plan; repair its blockers):\n' + JSON.stringify(context) : '') + (checkpoint ? '\nTask request:\n' : '\nConversation:\n') + JSON.stringify(messages);
 	if (Buffer.byteLength(prompt) > config.maxContextBytes) { throw new Error('This conversation exceeds the context budget. Close the assistant and open a new conversation; prepared diagrams are retained.'); }
-	const text = await runCliTurn(root, config, prompt, { mcp, signal, runner, durationMs, progress, checkpoint: !!checkpoint, specialized: !!specialized, reasoningEffort });
+	if (checkpoint) {
+		config.reasoningEffort = checkpointReasoningEffort ?? config.reasoningEffort ?? (config.provider === 'codex' ? defaultDiagramCheckpointReasoningEffort : undefined);
+	}
+	const text = await runCliTurn(root, config, prompt, { mcp, signal, runner, durationMs, progress, checkpoint: !!checkpoint, specialized: !!specialized });
 	return { text: checkpoint ? text.slice(0, 4096) : text };
 }
 
@@ -83,13 +87,12 @@ interface CliTurnOptions {
 	progress?: Progress;
 	checkpoint?: boolean;
 	specialized?: boolean;
-	reasoningEffort?: DiagramCheckpointReasoningEffort;
 	codeUpdate?: boolean;
 }
 
 function runCliTurn(root: string, config: ProviderConfig, prompt: string, options: CliTurnOptions & { codeUpdate?: false }): Promise<string>;
 function runCliTurn(root: string, config: ProviderConfig, prompt: string, options: CliTurnOptions & { codeUpdate: true }): Promise<unknown>;
-async function runCliTurn(root: string, config: ProviderConfig, prompt: string, { mcp, signal, runner, durationMs, progress, checkpoint, specialized, reasoningEffort, codeUpdate }: CliTurnOptions): Promise<unknown> {
+async function runCliTurn(root: string, config: ProviderConfig, prompt: string, { mcp, signal, runner, durationMs, progress, checkpoint, specialized, codeUpdate }: CliTurnOptions): Promise<unknown> {
 	const directory = await mkdtemp(join(tmpdir(), codeUpdate ? 'specsplice-code-update-' : 'specsplice-chat-'));
 	try {
 		progress?.({ kind: 'connecting' });
@@ -129,9 +132,9 @@ async function runCliTurn(root: string, config: ProviderConfig, prompt: string, 
 		const output = join(directory, 'response.txt');
 		const schemaPath = join(directory, 'response-schema.json');
 		if (codeUpdate && config.provider === 'codex') { await writeFile(schemaPath, JSON.stringify(codeUpdateResultSchema), { mode: 0o600 }); }
-		const effortOverride = checkpoint && reasoningEffort !== 'inherit' ? ['-c', `model_reasoning_effort=${JSON.stringify(reasoningEffort)}`] : [];
+		const effortOverride = cliReasoningEffortArgs(config.provider, config.reasoningEffort);
 		const args = config.provider === 'codex' ? ['exec', '--model', config.model, ...effortOverride, '--sandbox', mcp ? 'read-only' : 'workspace-write', '--skip-git-repo-check', '--ephemeral', ...[...(mcp ? ['shell_tool', 'unified_exec'] : []), 'apps', 'plugins', 'remote_plugin', 'multi_agent', 'hooks', 'skill_search', 'skill_mcp_dependency_install'].flatMap(feature => ['--disable', feature]), '-c', 'web_search="disabled"', '-c', 'approval_policy="never"', '-c', 'mcp_servers={}', ...(mcp ? ['-c', `mcp_servers.specsplice.command=${JSON.stringify(mcp.command)}`, '-c', `mcp_servers.specsplice.args=${JSON.stringify(mcp.args)}`, '-c', 'mcp_servers.specsplice.required=true', '-c', 'mcp_servers.specsplice.startup_timeout_sec=60'] : []), '--json', ...(codeUpdate ? ['--output-schema', schemaPath] : []), '--output-last-message', output, '-']
-			: ['-p', '--model', config.model, '--permission-mode', 'dontAsk', '--tools', mcp ? '' : 'Read,Edit,Write,Bash,Glob,Grep', '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: mcp ? { specsplice: { type: 'stdio', ...mcp } } : {} }), '--allowedTools', mcp ? 'mcp__specsplice__*' : 'Read,Edit,Write,Bash,Glob,Grep', '--setting-sources', '', '--no-session-persistence', ...(codeUpdate ? ['--verbose', '--output-format', 'stream-json', '--json-schema', JSON.stringify(codeUpdateResultSchema)] : ['--output-format', 'json'])];
+			: ['-p', '--model', config.model, ...effortOverride, '--permission-mode', 'dontAsk', '--tools', mcp ? '' : 'Read,Edit,Write,Bash,Glob,Grep', '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: mcp ? { specsplice: { type: 'stdio', ...mcp } } : {} }), '--allowedTools', mcp ? 'mcp__specsplice__*' : 'Read,Edit,Write,Bash,Glob,Grep', '--setting-sources', '', '--no-session-persistence', ...(codeUpdate ? ['--verbose', '--output-format', 'stream-json', '--json-schema', JSON.stringify(codeUpdateResultSchema)] : ['--output-format', 'json'])];
 		// The configured provider timeout bounds silence, not the entire active turn.
 		let result: Awaited<ReturnType<typeof runProcess>>;
 		try {

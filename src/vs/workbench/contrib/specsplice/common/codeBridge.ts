@@ -1,13 +1,12 @@
 import type { DiagramExplorationBudget } from './diagramExplorationBudget.js';
+import type { CliReasoningEffort } from './aiReasoningEffort.js';
 
 /** JSON-only boundary between the sandboxed workbench and the analysis utility process. */
 export const specspliceCodeChannel = 'specspliceCode';
 /** Increment when the workbench requires a new engine request or response contract. */
-export const specspliceCodeProtocolVersion = 17;
+export const specspliceCodeProtocolVersion = 18;
 export const defaultDiagramCheckpointTimeoutMinutes = 20;
 export const maxDiagramCheckpointTimeoutMinutes = 90;
-export const diagramCheckpointReasoningEfforts = ['inherit', 'low', 'medium', 'high'] as const;
-export type DiagramCheckpointReasoningEffort = typeof diagramCheckpointReasoningEfforts[number];
 export interface CodeAiProgress { requestId: string; kind: 'connecting' | 'thinking' | 'waiting' | 'tool' | 'message'; itemId?: string; text?: string; tool?: string }
 export type CodeDiagramCheckpointResult = { text: string; timeout?: never } | { timeout: 'startup' | 'idle' | 'deadline'; text?: never };
 export interface CodeUpdateResult { outcome: 'implemented' | 'already-aligned' | 'needs-input'; text: string }
@@ -28,7 +27,7 @@ export type CodeRequest =
 	| { operation: 'codeUpdate'; requestId?: string; root: string; config: string; context: string }
 	| ({ operation: 'diagramChat'; requestId?: string; root: string; config: string; messages: { role: 'user' | 'assistant'; text: string }[] } & (
 		{ snapshot?: string; sessionId?: string; checkpoint?: never; checkpointTimeoutMinutes?: never; checkpointReasoningEffort?: never }
-		| { snapshot: string; sessionId: string; checkpoint: true; checkpointTimeoutMinutes?: number; checkpointReasoningEffort?: DiagramCheckpointReasoningEffort }))
+		| { snapshot: string; sessionId: string; checkpoint: true; checkpointTimeoutMinutes?: number; checkpointReasoningEffort?: CliReasoningEffort }))
 	| { operation: 'import'; root: string; modelFile?: string; scope?: CodeScope; syntaxOnly?: boolean; bundles?: string[] }
 	| { operation: 'inspect' | 'preview' | 'history'; snapshot: string; inventoryOnly?: boolean; scope?: CodeScope; renames?: CodeRename[]; resolutions?: CodeResolution[]; bundles?: string[] }
 	| { operation: 'undoSync' | 'recoverSync'; snapshot: string; id: string }

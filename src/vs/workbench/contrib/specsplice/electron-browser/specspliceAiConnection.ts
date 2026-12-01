@@ -11,6 +11,7 @@ import { IAgentHostService, AgentHostCodexAgentEnabledSettingId, AgentHostClaude
 import { ICodexAccountService } from '../../../services/agentHost/browser/codexAccountService.js';
 import { parseCodexModelSelection } from '../../../../platform/agentHost/common/codexModelSelection.js';
 import { readAgentModelPricingMeta } from '../../../../platform/agentHost/common/meta/agentModelMeta.js';
+import { getReasoningEffortDescription, getReasoningEffortLabel, ReasoningEffortConfigKey } from '../../../../platform/agentHost/common/reasoningEffort.js';
 import { IAgentSdkSetupService } from '../../../services/agentHost/browser/agentSdkSetupService.js';
 import { ITerminalService, ITerminalGroupService } from '../../terminal/browser/terminal.js';
 import { ISpecspliceAiDialogService } from '../browser/specspliceAiDialog.js';
@@ -18,7 +19,13 @@ import { getNewChatSessionResource } from '../../chat/common/model/chatUri.js';
 import { ISpecspliceProjectService } from '../browser/specspliceProjectService.js';
 import { ISpecspliceCodeService } from '../browser/specspliceCodeService.js';
 import { openSpecspliceTerminal } from '../browser/specspliceTerminal.js';
+import { aiReasoningEffortSetting, cliReasoningEffortArgs, cliReasoningEffortsFor, getCliReasoningEffort, type CliReasoningEffort } from '../common/aiReasoningEffort.js';
+import { diagramCheckpointReasoningEffortSetting, getDiagramReasoningEffort } from '../common/diagramExplorationSettings.js';
 import { type CliConfig, type ModelRates, type ModelBenchmark, type SpecspliceAiProject, type SpecspliceAiWorkflow } from './specspliceAiTypes.js';
+
+export function cliReasoningEffortLabel(effort: CliReasoningEffort): string {
+	return effort === 'inherit' ? localize('specsplice.ai.cliDefaultEffort', "Use CLI Setting") : getReasoningEffortLabel(effort);
+}
 
 /** Original provider account, executable and model configuration; lifecycle belongs to this component. */
 export class SpecspliceAiConnection extends Disposable {
@@ -33,6 +40,52 @@ export class SpecspliceAiConnection extends Disposable {
 	private _config: CliConfig | undefined;
 	get requestStatus(): string {
 		return !this._config ? localize('specsplice.ai.requestsUnconfigured', "AI Requests Are Not Configured") : !this._config.maxCalls ? localize('specsplice.ai.requestsDisabled', "AI Requests Disabled · Context Preparation Only") : localize('specsplice.ai.requestsEnabled', "AI Requests Enabled · Agent Run Budget: {0}", this._config.maxCalls);
+	}
+
+	private reasoningEffortsForModel(provider: CliConfig['provider'], model: string | undefined): readonly CliReasoningEffort[] {
+		const supported = model ? this.nativeModels(provider).find(candidate => candidate.id === model)?.reasoningEfforts : undefined;
+		const levels = cliReasoningEffortsFor(provider);
+		return supported ? levels.filter(effort => effort === 'inherit' || supported.includes(effort)) : levels;
+	}
+
+	reasoningEffort(provider: CliConfig['provider'], model: string | undefined, diagram = false): CliReasoningEffort {
+		const effort = diagram
+			? getDiagramReasoningEffort(provider, this.configuration.getValue(diagramCheckpointReasoningEffortSetting), this.configuration.getValue<boolean>('specsplice.diagramImport.incremental') !== false)
+			: getCliReasoningEffort(provider, this.configuration.getValue(aiReasoningEffortSetting));
+		return effort === 'inherit' || this.reasoningEffortsForModel(provider, model).includes(effort) ? effort : 'inherit';
+	}
+
+	withReasoningEffort(config: CliConfig, diagram = false): CliConfig {
+		const effort = this.reasoningEffort(config.provider, config.model, diagram);
+		return { ...config, reasoningEffort: effort === 'inherit' ? undefined : effort };
+	}
+
+	reasoningEffortStatus(diagram: boolean, model: string | undefined): string {
+		const effort = cliReasoningEffortLabel(this.reasoningEffort(this._config?.provider ?? 'codex', model, diagram));
+		return model
+			? localize('specsplice.ai.modelAndEffort', "{0} · Reasoning Effort · {1}", model, effort)
+			: localize('specsplice.ai.currentReasoningEffort', "Reasoning Effort · {0}", effort);
+	}
+
+	async configureReasoningEffort(diagram: boolean, model: string | undefined): Promise<void> {
+		if (this.host.busy || this.configuration.getValue<boolean>('chat.disableAIFeatures') === true) { return; }
+		const provider = this._config?.provider ?? 'codex';
+		const setting = diagram ? diagramCheckpointReasoningEffortSetting : aiReasoningEffortSetting;
+		const current = this.configuration.getValue<string>(setting) ?? (diagram ? 'auto' : 'inherit');
+		const levels = this.reasoningEffortsForModel(provider, model);
+		const choices = levels.map(effort => ({ label: cliReasoningEffortLabel(effort), description: getReasoningEffortDescription(effort), effort: effort as CliReasoningEffort | 'auto' }));
+		if (diagram) {
+			const automatic = getDiagramReasoningEffort(provider, 'auto', this.configuration.getValue<boolean>('specsplice.diagramImport.incremental') !== false);
+			choices.unshift({ label: localize('specsplice.ai.autoEffort', "Automatic"), description: cliReasoningEffortLabel(levels.includes(automatic) ? automatic : 'inherit'), effort: 'auto' });
+		}
+		const choice = await this.quick.pick(choices, {
+			title: model ? localize('specsplice.ai.effortForModel', "Reasoning Effort for {0}", model) : localize('specsplice.ai.effortPicker', "Choose Reasoning Effort"),
+			placeHolder: localize('specsplice.ai.effortModelHelp', "Supported levels depend on your model and CLI version."),
+			activeItem: choices.find(item => item.effort === current) ?? choices.find(item => item.effort === 'inherit')
+		});
+		if (choice && !this.host.busy && this.configuration.getValue<boolean>('chat.disableAIFeatures') !== true && (this._config?.provider ?? 'codex') === provider) {
+			await this.configuration.updateValue(setting, choice.effort, ConfigurationTarget.USER);
+		}
 	}
 
 	private requestBudgets() {
@@ -91,10 +144,10 @@ export class SpecspliceAiConnection extends Disposable {
 		if (this._config!.maxCalls === 0) { return { ...this._config! }; }
 		const executable = await this.resolveCli(this._config!.provider);
 		if (!executable || !await this.checkAccount(this._config!.provider, executable)) { return undefined; }
-		return { ...this._config!, executable };
+		return this.withReasoningEffort({ ...this._config!, executable });
 	}
 
-	nativeModels(provider: CliConfig['provider']): { label: string; id: string; rates?: ModelRates }[] {
+	nativeModels(provider: CliConfig['provider']): { label: string; id: string; rates?: ModelRates; reasoningEfforts?: readonly string[] }[] {
 		if (provider === 'codex' && (this.configuration.getValue<string>(AgentHostCodexAgentCodexHomeSettingId) || this._config?.provider === provider && this._config.executable !== 'codex')) { return []; }
 		const root = this.agents.rootState.value;
 		const models = root && !(root instanceof Error) ? root.agents.find(agent => agent.provider === provider)?.models ?? [] : [];
@@ -104,7 +157,8 @@ export class SpecspliceAiConnection extends Disposable {
 			const price = readAgentModelPricingMeta(model);
 			const rates = typeof price.inputCost === 'number' && typeof price.outputCost === 'number' && [price.inputCost, price.outputCost].every(value => Number.isFinite(value) && value >= 0)
 				? { input: price.inputCost, output: price.outputCost, unit: 'account-credits', source: 'Agent Host native account catalog', asOf: new Date().toISOString() } : undefined;
-			return [{ label: model.name, id: native?.modelId ?? model.id, rates }];
+			const reasoningEfforts = model.configSchema?.properties[ReasoningEffortConfigKey]?.enum?.filter(value => typeof value === 'string');
+			return [{ label: model.name, id: native?.modelId ?? model.id, rates, reasoningEfforts }];
 		});
 	}
 
@@ -272,7 +326,8 @@ export class SpecspliceAiConnection extends Disposable {
 		try {
 			const executable = await this.resolveCli(this._config!.provider);
 			if (!executable) { return; }
-			await openSpecspliceTerminal(this.terminals, this.terminalGroups, { name: staged ? localize('specsplice.ai.worktreeTerminal', "AI Review Worktree") : this._config!.provider === 'codex' ? 'Codex' : 'Claude Code', executable, args: ['--model', this._config!.model], cwd: staged ?? this.code.context?.sourceRoot ?? this.project.projectRoot, ...(this.configuration.getValue<string>(AgentHostCodexAgentCodexHomeSettingId) ? { env: { CODEX_HOME: this.configuration.getValue<string>(AgentHostCodexAgentCodexHomeSettingId) } } : {}) });
+			const { provider, model } = this._config!;
+			await openSpecspliceTerminal(this.terminals, this.terminalGroups, { name: staged ? localize('specsplice.ai.worktreeTerminal', "AI Review Worktree") : provider === 'codex' ? 'Codex' : 'Claude Code', executable, args: ['--model', model, ...cliReasoningEffortArgs(provider, this.reasoningEffort(provider, model))], cwd: staged ?? this.code.context?.sourceRoot ?? this.project.projectRoot, ...(this.configuration.getValue<string>(AgentHostCodexAgentCodexHomeSettingId) ? { env: { CODEX_HOME: this.configuration.getValue<string>(AgentHostCodexAgentCodexHomeSettingId) } } : {}) });
 			this.host.info(localize('specsplice.ai.cliOpened', "AI CLI Opened in the Integrated Terminal · {0}", staged ?? this.code.context?.sourceRoot ?? this.project.projectRoot?.fsPath ?? localize('specsplice.ai.workspaceDirectory', "Current Workspace")));
 		} catch (error) {
 			this.notifications.error(specspliceErrorNotification(error, 'ai', this.project.model));

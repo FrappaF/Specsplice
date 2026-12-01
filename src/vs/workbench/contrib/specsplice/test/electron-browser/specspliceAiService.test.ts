@@ -36,6 +36,7 @@ import { ISpecspliceCodeService } from '../../browser/specspliceCodeService.js';
 import { ISpecspliceOperationService, SpecspliceOperationService } from '../../browser/specspliceOperationService.js';
 import { CliAccountState, CodeContext, CodeDiagramProgress, CodeDiagramExploration, CodePreview, CodeRequest, type CodeDiagramCheckpointResult, type CodeUpdateResult } from '../../common/codeBridge.js';
 import { diagramCheckpointReasoningEffortSetting, diagramCheckpointTimeoutSetting, diagramExplorationBudgetSetting } from '../../common/diagramExplorationSettings.js';
+import { aiReasoningEffortSetting } from '../../common/aiReasoningEffort.js';
 import { SpecspliceAiService } from '../../electron-browser/specspliceAiService.js';
 import { VSBuffer } from '../../../../../base/common/buffer.js';
 import { stateFixture, stateCriteriaFixture } from '../common/stateFixture.js';
@@ -181,7 +182,8 @@ suite('Specsplice native AI orchestration', () => {
 		});
 		stub(ICodexAccountService, { account, onDidChangeAccount: accountChanged.event, signIn: () => signIns++ });
 		stub(IAgentSdkSetupService, { setups, requestReload: () => {} });
-		stub(IAgentHostService, { rootState: { value: { agents: [{ provider: 'codex', models: [{ id: '@provider=openai:native-model', name: 'Native Account', provider: 'codex' }, { id: '@provider=vscode-proxy:proxy-model', name: 'Other Account', provider: 'codex' }] }] } } });
+		const nativeModel = { id: '@provider=openai:native-model', name: 'Native Account', provider: 'codex', configSchema: { properties: { thinkingLevel: { enum: ['low', 'medium', 'high', 'xhigh'] } } } };
+		stub(IAgentHostService, { rootState: { value: { agents: [{ provider: 'codex', models: [nativeModel, { id: '@provider=vscode-proxy:proxy-model', name: 'Other Account', provider: 'codex' }] }] } } });
 		stub(IConfigurationService, {
 			getValue: (key: string) => key === 'chat.disableAIFeatures' ? disabled : key === 'specsplice.diagramImport.incremental' ? incremental : configurationValues.get(key),
 			updateValue: async (key: string, value: unknown, target: ConfigurationTarget) => {
@@ -333,8 +335,11 @@ suite('Specsplice native AI orchestration', () => {
 	});
 	test('diagram generation uses a separate model, reviews its full budget and opens the published model', async () => {
 		const f = fixture(); f.picks.push(items => items[0]);
+		f.configurationValues.set(aiReasoningEffortSetting, 'low');
+		f.configurationValues.set(diagramCheckpointReasoningEffortSetting, 'high');
 		await f.service.buildDiagrams();
 		assert.deepStrictEqual(f.requests, ['diagramPrepare', 'diagramStep']);
+		assert.equal(JSON.parse(f.diagramPrepares[0].config).reasoningEffort, 'high');
 		assert.equal(f.opened[0].diagramState, 'diagrams');
 		assert.equal(f.service.diagramProgress?.status, 'complete');
 		assert.ok(f.dialogDetails[0].includes('2 additional requests'));
@@ -524,6 +529,23 @@ suite('Specsplice native AI orchestration', () => {
 		assert.deepStrictEqual(JSON.parse(f.storage.get('ordito.ai.cliConfig', StorageScope.PROFILE)!), before);
 		assert.match(f.service.requestStatus, /Requests Disabled/);
 		assert.deepStrictEqual({ requests: f.requests, signIns: f.signIns, terminals: f.terminals }, { requests: [], signIns: 0, terminals: [] });
+	});
+
+	test('reasoning effort choices show the saved model and are configured independently without a provider call', async () => {
+		const f = fixture(); f.enableIncremental();
+		f.storage.store('ordito.ai.diagramModel.codex', 'diagram-model', StorageScope.PROFILE, StorageTarget.MACHINE);
+		assert.deepStrictEqual([f.service.reasoningEffortStatus(false), f.service.reasoningEffortStatus(true)], ['native-model · Reasoning Effort · Use CLI Setting', 'diagram-model · Reasoning Effort · Medium']);
+		f.picks.push(items => {
+			assert.deepStrictEqual(items.map(item => item.label), ['Use CLI Setting', 'Low', 'Medium', 'High', 'Extra High']);
+			return items.find(item => item.label === 'High');
+		}, items => items.find(item => item.label === 'Low'));
+		await f.service.configureReasoningEffort(false);
+		await f.service.configureReasoningEffort(true);
+		assert.deepStrictEqual(f.configurationEdits, [
+			{ key: aiReasoningEffortSetting, value: 'high', target: ConfigurationTarget.USER },
+			{ key: diagramCheckpointReasoningEffortSetting, value: 'low', target: ConfigurationTarget.USER }
+		]);
+		assert.deepStrictEqual([f.pickerOptions[0].activeItem?.label, f.pickerOptions[1].activeItem?.label, f.requests], ['Use CLI Setting', 'Automatic', []]);
 	});
 
 	test('logout blocks inference and a later external login is recognized on refresh', async () => {
@@ -1464,12 +1486,15 @@ suite('Specsplice native AI orchestration', () => {
 
 	test('the CLI modal sends a cancellable headless request with its project session and refreshes automatically', async () => {
 		const f = fixture(); f.enableIncremental();
+		f.configurationValues.set(aiReasoningEffortSetting, 'xhigh');
+		f.configurationValues.set(diagramCheckpointReasoningEffortSetting, 'low');
 		await f.service.buildDiagrams();
 		assert.deepStrictEqual([f.requests, f.terminals.length], [['exploration'], 0]);
 		const response = await f.dialogs[0].send!([{ role: 'user', text: 'Prepare every planned diagram' }], CancellationToken.None);
 		assert.deepStrictEqual([response, f.requests, f.service.busy, f.liveUpdates.map(event => event.text)], ['Diagrams prepared', ['exploration', 'diagramChat', 'exploration'], false, ['Diagrams prepared']]);
 		assert.equal(Object.hasOwn(f.chatRequests[0], 'checkpointTimeoutMinutes'), false);
 		assert.equal(Object.hasOwn(f.chatRequests[0], 'checkpointReasoningEffort'), false);
+		assert.equal(JSON.parse(f.chatRequests[0].config).reasoningEffort, 'xhigh');
 	});
 
 	test('sending from a blocked review refreshes its existing decision surface after the response', async () => {

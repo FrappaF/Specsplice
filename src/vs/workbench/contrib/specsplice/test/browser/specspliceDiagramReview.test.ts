@@ -20,7 +20,8 @@ import { URI } from '../../../../../base/common/uri.js';
 import { type SemanticModel } from '../../common/modelTypes.js';
 import { canonicalJson, semanticContent } from '../../common/modelSerialization.js';
 import type { CodeContext, CodeDiagramExploration } from '../../common/codeBridge.js';
-import { diagramCheckpointTimeoutSetting, diagramExplorationBudgetSetting } from '../../common/diagramExplorationSettings.js';
+import { diagramCheckpointReasoningEffortSetting, diagramCheckpointTimeoutSetting, diagramExplorationBudgetSetting } from '../../common/diagramExplorationSettings.js';
+import { aiReasoningEffortSetting } from '../../common/aiReasoningEffort.js';
 
 suite('Specsplice imported diagram review', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -218,11 +219,14 @@ suite('Specsplice imported diagram review', () => {
 		const exploration: CodeDiagramExploration = { ...(projectWorkflow ? { workflow: 'project' as const, batch: { blockers: [] } } : {}), sessionId: 'session', model: 'test', proposals: [f.review.proposal], plan: f.review.plan, tasks: f.review.tasks ?? [], usage: { toolCalls: 1, readBytes: 100, modelTurns: [], turnsObservable: false, inputTokens: null, outputTokens: null }, budget: { maxToolCalls: 80, maxReadBytes: 1048576, maxDurationMs: 1800000, maxModelTurns: 8 } };
 		let timeoutSettingsOpened = 0;
 		let budgetSettingsOpened = 0;
+		const effortSettingsOpened: boolean[] = [];
 		const ai = Object.assign(new (mock<ISpecspliceAiService>())(), {
 			available: true, onDidChange: changed.event, diagramReview: undefined as SpecspliceDiagramReview | undefined,
 			diagramExploration: exploration as CodeDiagramExploration | undefined,
 			configureDiagramCheckpointTimeout: async () => { timeoutSettingsOpened++; },
 			configureDefaultDiagramBudget: async () => { budgetSettingsOpened++; },
+			reasoningEffortStatus: (diagram: boolean) => configuration.getValue<string>(diagram ? diagramCheckpointReasoningEffortSetting : aiReasoningEffortSetting) ?? (diagram ? 'Medium' : 'Use CLI Setting'),
+			configureReasoningEffort: async (diagram: boolean) => { effortSettingsOpened.push(diagram); },
 			refreshConnection: async () => {},
 			reviewDiagramProposal: async () => { ai.diagramReview = f.review; changed.fire(); },
 			applyDiagramReview: async () => { f.called.push('apply'); },
@@ -252,6 +256,12 @@ suite('Specsplice imported diagram review', () => {
 		assert.equal(root.querySelector('.specsplice-tools'), null, 'settings do not duplicate document status');
 		editor.showWorkspace(); assert.ok(button(reviewLabel), 'explicit diagram navigation returns from project settings');
 		button('AI Settings').click();
+		const requestEffort = button('Set AI Reasoning Effort');
+		const diagramEffort = button('Set Diagram Reasoning Effort');
+		assert.ok(requestEffort.closest('.specsplice-action-group')?.textContent?.includes('Use CLI Setting'));
+		assert.ok(diagramEffort.closest('.specsplice-action-group')?.textContent?.includes('Medium'));
+		requestEffort.click(); diagramEffort.click();
+		assert.deepStrictEqual(effortSettingsOpened, [false, true]);
 		assert.deepStrictEqual([...root.querySelectorAll('.specsplice-action-group h2')].map(node => node.textContent), ['Account and Model', 'AI Requests', 'Diagram Generation']);
 		assert.ok(button('Configure AI Request Budget'));
 		ai.diagramExploration = undefined; changed.fire();
@@ -266,7 +276,8 @@ suite('Specsplice imported diagram review', () => {
 		assert.equal(budgetSettingsOpened, 1);
 		await configuration.setUserConfiguration(diagramCheckpointTimeoutSetting, 35);
 		await configuration.setUserConfiguration(diagramExplorationBudgetSetting, { maxToolCalls: 900, maxReadBytes: 20 * 1024 * 1024, maxDurationMs: 240 * 60_000, maxModelTurns: 70 });
-		const keys = [diagramCheckpointTimeoutSetting, diagramExplorationBudgetSetting];
+		await configuration.setUserConfiguration(diagramCheckpointReasoningEffortSetting, 'high');
+		const keys = [diagramCheckpointTimeoutSetting, diagramExplorationBudgetSetting, diagramCheckpointReasoningEffortSetting];
 		configuration.onDidChangeConfigurationEmitter.fire({
 			source: ConfigurationTarget.USER,
 			affectedKeys: new Set(keys),
@@ -276,6 +287,7 @@ suite('Specsplice imported diagram review', () => {
 		const updatedText = button('Set Diagram Attempt Time Limit').closest('.specsplice-action-group')?.textContent ?? '';
 		assert.deepStrictEqual([updatedText.includes('35 minutes per attempt'), updatedText.includes('20 minutes per attempt')], [true, false]);
 		assert.ok(updatedText.includes('900 local tool calls'));
+		assert.ok(updatedText.includes('high'));
 		ai.diagramExploration = exploration; changed.fire();
 		editor.showWorkspace();
 		assert.ok(button(reviewLabel), 'returning to the workspace preserves the saved review');

@@ -38,10 +38,10 @@ import { equals } from '../../../../base/common/objects.js';
 import { canonicalJson, semanticContent } from '../common/modelSerialization.js';
 import { CodeDiagramProgress, CodeDiagramExploration, maxDiagramCheckpointTimeoutMinutes, type CodeAiProgress, type CodeDiagramCheckpointResult } from '../common/codeBridge.js';
 import { getDiagramExplorationPhase } from '../common/diagramExplorationState.js';
-import { diagramCheckpointReasoningEffortSetting, diagramCheckpointTimeoutSetting, diagramExplorationBudgetSetting, getDiagramCheckpointReasoningEffort, getDiagramCheckpointTimeoutMinutes, isDiagramCheckpointTimeoutMinutes } from '../common/diagramExplorationSettings.js';
+import { diagramCheckpointTimeoutSetting, diagramExplorationBudgetSetting, getDiagramCheckpointTimeoutMinutes, isDiagramCheckpointTimeoutMinutes } from '../common/diagramExplorationSettings.js';
 import { getDiagramBudgetExtensionCapacity, getProjectDiagramExplorationBudget, isDiagramExplorationBudget } from '../common/diagramExplorationBudget.js';
 import { type CliConfig, type SpecspliceAiProject, type SpecspliceAiWorkflow } from './specspliceAiTypes.js';
-import { SpecspliceAiConnection } from './specspliceAiConnection.js';
+import { cliReasoningEffortLabel, SpecspliceAiConnection } from './specspliceAiConnection.js';
 
 interface ExplorationSession {
 	root: string;
@@ -109,6 +109,9 @@ export class SpecspliceAiDiagrams extends Disposable {
 	private explorationBinding: string | undefined;
 
 	private explorationToolResource: URI | undefined;
+	get diagramModel(): string | undefined {
+		return this.storage.get(`ordito.ai.diagramModel.${this.connection.config?.provider ?? 'codex'}`, StorageScope.PROFILE);
+	}
 
 	async chat(initialPrompt?: string): Promise<void> {
 		if (this.host.busy || this.operations.busy || this.chatOpening || this.configuration.getValue<boolean>('chat.disableAIFeatures') === true) { return; }
@@ -123,7 +126,7 @@ export class SpecspliceAiDiagrams extends Disposable {
 			if (!await this.trust.requestWorkspaceTrust() || this.project.modelUri && !await this.project.save()) { this.host.report(localize('specsplice.ai.chatNotOpened', "Codex Was Not Opened")); return; }
 			const root = this.code.context?.sourceRoot ?? this.project.projectRoot?.fsPath ?? this.project.model.id;
 			if (this.conversation?.root !== root) { this.conversation = undefined; }
-			const native = this.codexAccount.account.status === 'signedIn' && this.setup.setups.some(setup => setup.agent === 'codex' && setup.download === 'ready') && !this.configuration.getValue<string>(AgentHostCodexAgentCodexHomeSettingId) && (!this.connection.config || this.connection.config.provider !== 'codex' || this.connection.config.executable === 'codex');
+			const native = this.codexAccount.account.status === 'signedIn' && this.setup.setups.some(setup => setup.agent === 'codex' && setup.download === 'ready') && !this.configuration.getValue<string>(AgentHostCodexAgentCodexHomeSettingId) && (!this.connection.config || this.connection.config.provider === 'codex' && this.connection.config.executable === 'codex');
 			if (native) {
 				await this.configuration.updateValue(AgentHostCodexAgentEnabledSettingId, true, session ? ConfigurationTarget.WORKSPACE : ConfigurationTarget.USER);
 				const firstQuestion = !this.conversation?.resource;
@@ -132,7 +135,7 @@ export class SpecspliceAiDiagrams extends Disposable {
 				const widget = await this.aiDialog.open({ resource, onClose: () => this.closeConversation(root) });
 				if (!widget) { this.host.report(localize('specsplice.ai.dialog.closed', "Assistant Closed")); return; }
 				if (session?.root === root) {
-					const chosen = this.storage.get('ordito.ai.diagramModel.codex', StorageScope.PROFILE);
+					const chosen = this.diagramModel;
 					if (chosen && (firstQuestion || session.selectedModel !== chosen)) {
 						const selected = this.languageModels.getLanguageModelIds().map(identifier => ({ identifier, metadata: this.languageModels.lookupLanguageModel(identifier) })).find(entry => entry.metadata?.targetChatSessionType === 'agent-host-codex' && parseCodexModelSelection({ id: entry.metadata.id })?.modelId === chosen && parseCodexModelSelection({ id: entry.metadata.id })?.modelProvider === 'openai');
 						if (!selected?.metadata) { throw new Error(localize('specsplice.explore.modelUnavailable', "The Selected Diagram Model Is Not Available in Codex Chat: {0}. Choose an Available Model and Retry.", chosen)); }
@@ -157,7 +160,7 @@ export class SpecspliceAiDiagrams extends Disposable {
 				if (!executable) { return; }
 				const account = await this.code.checkCliAccount(provider, executable);
 				if (account.status !== 'signedIn') { if (account.status === 'signedOut') { await this.connection.signIn(provider, true); } else { await this.connection.checkAccount(provider, executable); } return; }
-				let model = this.storage.get(`ordito.ai.diagramModel.${provider}`, StorageScope.PROFILE) ?? this.connection.config?.model;
+				let model = this.diagramModel ?? this.connection.config?.model;
 				if (!model) { model = await this.selectDiagramModel({ version: 1, provider, connection: 'cli', executable, model: '', timeoutMs: 180000, maxContextBytes: 262144, maxCalls: 1 }); if (!model) { return; } }
 				const config: CliConfig = { version: 1, provider, connection: 'cli', executable, model, timeoutMs: 300000, maxContextBytes: 262144, maxCalls: this.connection.config?.maxCalls ?? 1 };
 				this.conversation = { root };
@@ -217,7 +220,8 @@ export class SpecspliceAiDiagrams extends Disposable {
 		const progress = this.code.onDidAiProgress(event => { if (event.requestId === requestId && this.conversation === conversation && !token.isCancellationRequested) { this.aiDialog.updateConversation(event); } });
 		try {
 			const session = this.exploration?.root === root ? this.exploration : undefined;
-			const result: { text: string } = JSON.parse(await this.code.executeReconciliation({ operation: 'diagramChat', requestId, root, ...(session ? { snapshot: this.code.context!.snapshot, sessionId: session.id } : {}), config: JSON.stringify(config), messages: session ? messages : [{ role: 'user', text: `Project context: model file ${this.project.modelUri?.fsPath ?? 'not saved'}, active diagram ${this.project.activeView?.id ?? 'none'}. Preserve semantic IDs and valid references. Only edit files when the user requests a change.` }, ...messages] }, token));
+			const requestConfig = this.connection.withReasoningEffort(config);
+			const result: { text: string } = JSON.parse(await this.code.executeReconciliation({ operation: 'diagramChat', requestId, root, ...(session ? { snapshot: this.code.context!.snapshot, sessionId: session.id } : {}), config: JSON.stringify(requestConfig), messages: session ? messages : [{ role: 'user', text: `Project context: model file ${this.project.modelUri?.fsPath ?? 'not saved'}, active diagram ${this.project.activeView?.id ?? 'none'}. Preserve semantic IDs and valid references. Only edit files when the user requests a change.` }, ...messages] }, token));
 			return result.text;
 		} finally {
 			progress.dispose(); operation.dispose(); this.host.busy = false;
@@ -402,16 +406,17 @@ export class SpecspliceAiDiagrams extends Disposable {
 				const configured = await this.readyDiagramConfig();
 				if (!configured || !current() || token.isCancellationRequested) { return; }
 				if (!configured.maxCalls) { this._diagramExplorationIssue = localize('specsplice.explore.requestsOff', "Enable AI Requests to Prepare the Diagrams."); return; }
-				const model = this.storage.get(`ordito.ai.diagramModel.${configured.provider}`, StorageScope.PROFILE) ?? await this.selectDiagramModel(configured);
+				const model = this.diagramModel ?? await this.selectDiagramModel(configured);
 				if (!model || !current() || token.isCancellationRequested) { return; }
 				const config = { ...configured, model };
 				const approvedScope = canonicalJson([snapshot, context.scope, config.provider, config.model]);
 				if (session.approvedScope !== approvedScope) {
 					const provider = config.provider === 'codex' ? 'Codex' : 'Claude Code';
 					const included = context.files.filter(file => file.status !== 'excluded').length;
+					const effort = cliReasoningEffortLabel(this.connection.reasoningEffort(config.provider, model, true));
 					const confirmation = await this.dialogs.confirm({
 						message: localize('specsplice.explore.confirmStart', "Generate Diagrams with {0}?", model),
-						detail: localize('specsplice.explore.confirmScope', "{0}\nImported source scope · Included {1} · Excluded {2}\n{3} will receive relevant source excerpts for diagram generation and the follow-up codebase audit. You can stop at any time and review the corrected diagrams before applying them.", context.sourceRoot, included, context.files.length - included, provider),
+						detail: localize('specsplice.explore.confirmScopeWithEffort', "{0}\nImported source scope · Included {1} · Excluded {2}\nReasoning effort · {3}\n{4} will receive relevant source excerpts for diagram generation and the follow-up codebase audit. You can stop at any time and review the corrected diagrams before applying them.", context.sourceRoot, included, context.files.length - included, effort, provider),
 						primaryButton: localize('specsplice.explore.confirmAction', "Generate Diagrams")
 					});
 					if (!confirmation.confirmed || !current() || token.isCancellationRequested) { return; }
@@ -463,8 +468,8 @@ export class SpecspliceAiDiagrams extends Disposable {
 					let result: CodeDiagramCheckpointResult;
 					try {
 						const checkpointTimeoutMinutes = getDiagramCheckpointTimeoutMinutes(this.configuration.getValue(diagramCheckpointTimeoutSetting));
-						const checkpointReasoningEffort = config.provider === 'codex' ? getDiagramCheckpointReasoningEffort(this.configuration.getValue(diagramCheckpointReasoningEffortSetting)) : undefined;
-						result = JSON.parse(await this.code.executeReconciliation({ operation: 'diagramChat', checkpoint: true, checkpointTimeoutMinutes, ...(checkpointReasoningEffort ? { checkpointReasoningEffort } : {}), requestId, root: session.root, snapshot, sessionId: session.id, config: JSON.stringify(config), messages }, token));
+						const checkpointReasoningEffort = this.connection.reasoningEffort(config.provider, model, true);
+						result = JSON.parse(await this.code.executeReconciliation({ operation: 'diagramChat', checkpoint: true, checkpointTimeoutMinutes, checkpointReasoningEffort, requestId, root: session.root, snapshot, sessionId: session.id, config: JSON.stringify(config), messages }, token));
 					} finally { progress.dispose(); }
 					if (!current() || token.isCancellationRequested) { break; }
 					if (result.text && !session.activity?.some(item => item.requestId === requestId && item.kind === 'message') && this.recordDiagramActivity(session, { requestId, kind: 'message', text: result.text })) { this.host.changed(); }
@@ -663,9 +668,9 @@ export class SpecspliceAiDiagrams extends Disposable {
 			const context = this.code.context;
 			const configured = await this.readyDiagramConfig();
 			if (!configured || !context || !await this.project.save()) { return; }
-			const diagramModel = this.storage.get(`ordito.ai.diagramModel.${configured.provider}`, StorageScope.PROFILE) ?? await this.selectDiagramModel(configured);
+			const diagramModel = this.diagramModel ?? await this.selectDiagramModel(configured);
 			if (!diagramModel) { return; }
-			const config = { ...configured, model: diagramModel };
+			const config = this.connection.withReasoningEffort({ ...configured, model: diagramModel }, true);
 			// Completed jobs belong to their published snapshot. Updating from
 			// later source changes needs a new interpretation, not a resume.
 			const progress = resume && this._diagramProgress?.status !== 'complete' ? this._diagramProgress : undefined;
@@ -674,7 +679,19 @@ export class SpecspliceAiDiagrams extends Disposable {
 			let job: CodeDiagramProgress = JSON.parse(await this.code.executeReconciliation({ operation: 'diagramPrepare', snapshot: context.snapshot, config: JSON.stringify(config), ...(progress ? { resume: progress.id } : {}), clarification }, token));
 			this._diagramProgress = job; this.storage.store('ordito.ai.diagramJob', JSON.stringify(job), StorageScope.WORKSPACE, StorageTarget.MACHINE); this.host.changed();
 			if (!config.maxCalls) { this.host.info(localize('specsplice.ai.diagramsNoBudget', "Diagram Scope Prepared. Enable AI Requests in AI Settings to Generate It.")); return; }
-			const accepted = job.status === 'plan' ? { confirmed: true } : await this.dialogs.confirm({ message: localize('specsplice.ai.buildConfirm', "Propose a Diagram Plan with {0}?", config.model), detail: [localize('specsplice.ai.buildScopeShort', "{0} files · {1} indexed symbols.\nUp to {2} additional requests to {3}.", job.files, job.symbols, job.remainingRequests ?? job.total - job.completed, config.provider === 'codex' ? 'Codex' : 'Claude Code'), localize('specsplice.ai.buildDisclosure', "Source evidence is sent through your signed-in CLI account to analyze responsibilities and propose necessary diagrams. You will review the proposal before generating its views."), job.inputBudgetBytes ? localize('specsplice.ai.diagramContextBudget', "Input and schema: up to {0} bytes per request. {1} bytes left as estimated response headroom.", job.inputBudgetBytes, job.responseHeadroomBytes ?? 0) : '', job.calls ? localize('specsplice.ai.buildAttempted', "{0} requests already attempted. Completed steps will be reused.", job.calls) : '', job.excluded ? localize('specsplice.ai.buildExcluded', "{0} documentation, binary or oversized files excluded.", job.excluded) : ''].filter(Boolean).join('\n\n'), primaryButton: localize('specsplice.ai.buildButton', "Propose Diagrams") });
+			const effort = cliReasoningEffortLabel(config.reasoningEffort ?? 'inherit');
+			const accepted = job.status === 'plan' ? { confirmed: true } : await this.dialogs.confirm({
+				message: localize('specsplice.ai.buildConfirm', "Propose a Diagram Plan with {0}?", config.model),
+				detail: [
+					localize('specsplice.ai.buildScopeShort', "{0} files · {1} indexed symbols.\nUp to {2} additional requests to {3}.", job.files, job.symbols, job.remainingRequests ?? job.total - job.completed, config.provider === 'codex' ? 'Codex' : 'Claude Code'),
+					localize('specsplice.ai.buildReasoningEffort', "Reasoning effort · {0}", effort),
+					localize('specsplice.ai.buildDisclosure', "Source evidence is sent through your signed-in CLI account to analyze responsibilities and propose necessary diagrams. You will review the proposal before generating its views."),
+					job.inputBudgetBytes ? localize('specsplice.ai.diagramContextBudget', "Input and schema: up to {0} bytes per request. {1} bytes left as estimated response headroom.", job.inputBudgetBytes, job.responseHeadroomBytes ?? 0) : '',
+					job.calls ? localize('specsplice.ai.buildAttempted', "{0} requests already attempted. Completed steps will be reused.", job.calls) : '',
+					job.excluded ? localize('specsplice.ai.buildExcluded', "{0} documentation, binary or oversized files excluded.", job.excluded) : ''
+				].filter(Boolean).join('\n\n'),
+				primaryButton: localize('specsplice.ai.buildButton', "Propose Diagrams")
+			});
 			if (!accepted.confirmed) { return; }
 			this.diagramRunning = true;
 			while (job.status === 'ready' || job.status === 'running' || job.status === 'plan') {
