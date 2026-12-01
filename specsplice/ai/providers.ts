@@ -6,6 +6,7 @@ import { readProviderConfig, planSchema, type StructuredProvider, type PlanProvi
 import { planningInstruction } from './protocol.ts';
 import { readImplementationPlan } from './plan.ts';
 import { readBoundedText } from './io.ts';
+import { cliReasoningEffortArgs } from '../../src/vs/workbench/contrib/specsplice/common/aiReasoningEffort.ts';
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const count = (value: unknown): number | null => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -20,9 +21,10 @@ export function createCliProvider(runner = runProcess): StructuredProvider {
 			const directory = await mkdtemp(join(tmpdir(), 'specsplice-inference-'));
 			try {
 				await writeFile(join(directory, 'schema.json'), JSON.stringify(schema), { mode: 0o600 });
+				const effortArgs = cliReasoningEffortArgs(config.provider, config.reasoningEffort);
 				const args = config.provider === 'codex'
-					? ['exec', '--model', config.model, '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral', ...['shell_tool', 'unified_exec', 'apps', 'plugins', 'remote_plugin', 'multi_agent', 'hooks', 'skill_search', 'skill_mcp_dependency_install'].flatMap(feature => ['--disable', feature]), '-c', 'mcp_servers={}', '-c', 'web_search="disabled"', '--json', '--output-schema', join(directory, 'schema.json'), '--output-last-message', join(directory, 'response.json'), '-']
-					: ['-p', '--model', config.model, '--permission-mode', 'plan', '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--no-session-persistence', '--output-format', 'json', '--json-schema', JSON.stringify(schema)];
+					? ['exec', '--model', config.model, ...effortArgs, '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral', ...['shell_tool', 'unified_exec', 'apps', 'plugins', 'remote_plugin', 'multi_agent', 'hooks', 'skill_search', 'skill_mcp_dependency_install'].flatMap(feature => ['--disable', feature]), '-c', 'mcp_servers={}', '-c', 'web_search="disabled"', '--json', '--output-schema', join(directory, 'schema.json'), '--output-last-message', join(directory, 'response.json'), '-']
+					: ['-p', '--model', config.model, ...effortArgs, '--permission-mode', 'plan', '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--no-session-persistence', '--output-format', 'json', '--json-schema', JSON.stringify(schema)];
 				const result = await runner(config.executable, args, directory, { input: prompt, signal, timeoutMs: config.timeoutMs, maxBytes: 4 * 1024 * 1024 });
 				if (result.code !== 0) {
 					// Diagnose common failures without exposing raw provider output, credentials or source context.

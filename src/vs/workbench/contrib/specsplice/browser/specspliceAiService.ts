@@ -45,6 +45,8 @@ export interface ISpecspliceAiService {
 	readonly connectionStatus: string;
 	readonly requestStatus: string;
 	configureRequestBudget(): Promise<void>;
+	reasoningEffortStatus(diagram: boolean): string;
+	configureReasoningEffort(diagram: boolean): Promise<void>;
 	readonly canVerify: boolean;
 	readonly canApply: boolean;
 	readonly canUndo: boolean;
@@ -141,6 +143,8 @@ class UnavailableAiService implements ISpecspliceAiService {
 	async chooseDiagramModel(): Promise<void> { }
 	readonly requestStatus = '';
 	async configureRequestBudget(): Promise<void> { }
+	reasoningEffortStatus(): string { return ''; }
+	async configureReasoningEffort(): Promise<void> { }
 	async buildDiagrams(): Promise<void> { }
 	async resumeDiagrams(): Promise<void> { }
 	async updateDiagrams(): Promise<void> { }

@@ -1,5 +1,6 @@
 import { Ajv2020 } from 'ajv/dist/2020.js';
-import { specspliceCodeProtocolVersion, diagramCheckpointReasoningEfforts, maxDiagramCheckpointTimeoutMinutes, type CodeBridgeProtocol, type CodeRequest } from '../../src/vs/workbench/contrib/specsplice/common/codeBridge.ts';
+import { cliReasoningEfforts } from '../../src/vs/workbench/contrib/specsplice/common/aiReasoningEffort.ts';
+import { specspliceCodeProtocolVersion, maxDiagramCheckpointTimeoutMinutes, type CodeBridgeProtocol, type CodeRequest } from '../../src/vs/workbench/contrib/specsplice/common/codeBridge.ts';
 
 const nonempty = { type: 'string', minLength: 1 };
 
@@ -9,7 +10,7 @@ const requestSchemas = [
 		dependentRequired: { snapshot: ['sessionId'], sessionId: ['snapshot'], checkpoint: ['snapshot', 'sessionId'], checkpointTimeoutMinutes: ['checkpoint'], checkpointReasoningEffort: ['checkpoint'] },
 		properties: {
 			operation: { const: 'diagramChat' }, requestId: nonempty, root: nonempty, snapshot: nonempty, sessionId: nonempty,
-			checkpoint: { const: true }, checkpointTimeoutMinutes: { type: 'integer', minimum: 1, maximum: maxDiagramCheckpointTimeoutMinutes }, checkpointReasoningEffort: { enum: diagramCheckpointReasoningEfforts }, config: nonempty,
+			checkpoint: { const: true }, checkpointTimeoutMinutes: { type: 'integer', minimum: 1, maximum: maxDiagramCheckpointTimeoutMinutes }, checkpointReasoningEffort: { enum: cliReasoningEfforts }, config: nonempty,
 			messages: { type: 'array', minItems: 1, maxItems: 60, items: { type: 'object', additionalProperties: false, required: ['role', 'text'], properties: { role: { enum: ['user', 'assistant'] }, text: nonempty } } }
 		}
 	},

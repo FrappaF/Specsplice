@@ -36,22 +36,25 @@ test('Claude conversations disable persistence and expose only the Specsplice se
 	assert.deepEqual(result, { text: 'Ready' });
 });
 
-test('automatic Codex checkpoints use a scoped reasoning effort with an inheritance option', async () => {
-	for (const [provider, checkpoint, effort, expected] of [
-		['codex', 'discovery', undefined, 'medium'],
-		['codex', 'diagrams', 'low', 'low'],
-		['codex', 'audit', 'high', 'high'],
-		['codex', 'repair', 'inherit', undefined],
-		['codex', false, 'low', undefined],
-		['claude', 'diagrams', 'low', undefined],
+test('checkpoint and conversation requests use the right provider effort or inherit its CLI setting', async () => {
+	for (const [provider, checkpoint, checkpointEffort, requestEffort, expected] of [
+		['codex', 'discovery', undefined, undefined, 'medium'],
+		['codex', 'diagrams', 'xhigh', undefined, 'xhigh'],
+		['codex', 'audit', 'high', 'low', 'high'],
+		['codex', 'repair', 'inherit', 'high', undefined],
+		['codex', false, undefined, 'low', 'low'],
+		['claude', 'diagrams', undefined, undefined, undefined],
+		['claude', 'diagrams', 'low', undefined, 'low'],
+		['claude', false, undefined, 'max', 'max'],
 	] as const) {
-		await runDiagramChat('/project', { ...config, provider, executable: provider }, [{ role: 'user', text: 'Prepare diagrams' }], { command: 'node', args: ['adapter'] }, undefined, async (_executable, args) => {
-			assert.deepEqual(args.filter(arg => arg.startsWith('model_reasoning_effort=')), expected ? [`model_reasoning_effort="${expected}"`] : []);
-			assert.equal(args.includes('--effort'), false);
+		await runDiagramChat('/project', { ...config, provider, executable: provider, ...(requestEffort ? { reasoningEffort: requestEffort } : {}) }, [{ role: 'user', text: 'Prepare diagrams' }], { command: 'node', args: ['adapter'] }, undefined, async (_executable, args) => {
+			assert.deepEqual(args.filter(arg => arg.startsWith('model_reasoning_effort=')), provider === 'codex' && expected ? [`model_reasoning_effort="${expected}"`] : []);
+			const effortIndex = args.indexOf('--effort');
+			assert.equal(effortIndex < 0 ? undefined : args[effortIndex + 1], provider === 'claude' ? expected : undefined);
 			if (provider === 'claude') { return { code: 0, stdout: '{"subtype":"success","result":"Ready"}', stderr: '' }; }
 			await writeFile(args[args.indexOf('--output-last-message') + 1], 'Ready');
 			return { code: 0, stdout: '{"type":"turn.completed"}\n', stderr: '' };
-		}, undefined, undefined, undefined, checkpoint, effort);
+		}, undefined, undefined, undefined, checkpoint, checkpointEffort);
 	}
 });
 

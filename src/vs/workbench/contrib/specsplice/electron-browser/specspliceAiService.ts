@@ -58,6 +58,14 @@ export class SpecspliceAiService extends Disposable implements ISpecspliceAiServ
 
 	async configureRequestBudget(): Promise<void> { return this.connection.configureRequestBudget(); }
 
+	reasoningEffortStatus(diagram: boolean): string {
+		return this.connection.reasoningEffortStatus(diagram, diagram ? this.diagrams.diagramModel : this.connection.config?.model);
+	}
+
+	async configureReasoningEffort(diagram: boolean): Promise<void> {
+		return this.connection.configureReasoningEffort(diagram, diagram ? this.diagrams.diagramModel : this.connection.config?.model);
+	}
+
 	get diagramProgress(): CodeDiagramProgress | undefined { return this.diagrams.diagramProgress; }
 
 	get diagramExploration(): CodeDiagramExploration | undefined { return this.diagrams.diagramExploration; }

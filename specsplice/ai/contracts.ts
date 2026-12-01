@@ -3,12 +3,14 @@ import { array, object, text } from '../runtime/schemas.ts';
 import type { CodeDeclaration, ImportDiagnostic } from '../code-import/importCode.ts';
 import type { SemanticGraph } from '../code-import/semanticGraph.ts';
 import { type SemanticElement, type SemanticRelation, type CodeMapping } from '../../src/vs/workbench/contrib/specsplice/common/modelTypes.ts';
+import { cliReasoningEfforts, type CliReasoningEffort } from '../../src/vs/workbench/contrib/specsplice/common/aiReasoningEffort.ts';
 
 export interface ProviderConfig {
 	version: 1;
 	provider: 'codex' | 'claude';
 	connection: 'cli';
 	model: string;
+	reasoningEffort?: CliReasoningEffort;
 	executable: string;
 	timeoutMs: number;
 	maxContextBytes: number;
@@ -71,11 +73,11 @@ const boundedInteger = (minimum: number, maximum: number) => ({ type: 'integer',
 const ajv = new Ajv2020({ allErrors: true });
 const validConfig = ajv.compile<ProviderConfig>(object({
 	version: { const: 1 }, provider: { enum: ['codex', 'claude'] }, connection: { const: 'cli' },
-	model: { ...text, maxLength: 200 }, executable: { ...text, maxLength: 4096 },
+	model: { ...text, maxLength: 200 }, reasoningEffort: { enum: cliReasoningEfforts }, executable: { ...text, maxLength: 4096 },
 	timeoutMs: boundedInteger(100, 300000),
 	maxContextBytes: boundedInteger(1024, 524288),
 	maxCalls: boundedInteger(0, 2)
-}));
+}, ['reasoningEffort']));
 const validRequest = ajv.compile<ImplementationRequest>(object({
 	version: { const: 1 }, snapshot: boundedText, featureId: boundedText, intent: boundedText,
 	constraints: strings, sourceFiles: { ...strings, maxItems: 20 }

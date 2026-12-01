@@ -57,7 +57,8 @@ import { SpecspliceBlueprintEditor } from './specspliceBlueprintEditor.js';
 import { type BlueprintEditMode } from './specspliceBlueprintEditing.js';
 import { SpecspliceFeatureCodeGeneration, hasFeatureCodeReview } from './specspliceFeatureCodeGeneration.js';
 import { getDiagramExplorationPhase } from '../common/diagramExplorationState.js';
-import { diagramCheckpointTimeoutSetting, diagramExplorationBudgetSetting } from '../common/diagramExplorationSettings.js';
+import { diagramCheckpointReasoningEffortSetting, diagramCheckpointTimeoutSetting, diagramExplorationBudgetSetting } from '../common/diagramExplorationSettings.js';
+import { aiReasoningEffortSetting } from '../common/aiReasoningEffort.js';
 import { renderSpecspliceCodeUpdate } from './specspliceCodeUpdate.js';
 
 export class SpecspliceEditor extends EditorPane {
@@ -746,8 +747,8 @@ export class SpecspliceEditor extends EditorPane {
 			if (this.root) { this.render(); }
 		}));
 		this._register(configurationService.onDidChangeConfiguration(event => {
-			const diagramSettingsChanged = this.activeTab === 'ai' && (event.affectsConfiguration(diagramCheckpointTimeoutSetting) || event.affectsConfiguration(diagramExplorationBudgetSetting) || event.affectsConfiguration('specsplice.diagramImport.incremental'));
-			if (this.root && (event.affectsConfiguration(AccessibilityVerbositySettingId.Specsplice) || event.affectsConfiguration('chat.disableAIFeatures') || event.affectsConfiguration('specsplice.focusDiagrams') || diagramSettingsChanged)) { this.render(); }
+			const aiSettingsChanged = this.activeTab === 'ai' && [aiReasoningEffortSetting, diagramCheckpointReasoningEffortSetting, diagramCheckpointTimeoutSetting, diagramExplorationBudgetSetting, 'specsplice.diagramImport.incremental'].some(setting => event.affectsConfiguration(setting));
+			if (this.root && (event.affectsConfiguration(AccessibilityVerbositySettingId.Specsplice) || event.affectsConfiguration('chat.disableAIFeatures') || event.affectsConfiguration('specsplice.focusDiagrams') || aiSettingsChanged)) { this.render(); }
 		}));
 		this._register(keybindingService.onDidUpdateKeybindings(() => { if (this.root) { this.render(); } }));
 
