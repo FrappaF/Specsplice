@@ -29,6 +29,8 @@ for (const record of records) {
 		const previous = await readSnapshot(initial.snapshot);
 		// Historical v4 recordings verify the preserved semantic boundary, without pretending to contain a new plan.
 		const prepared = await prepareDiagramImport(previous, previous.state, config, undefined, '', undefined, false);
+		await assert.rejects(call({ operation: 'diagramStep', snapshot: initial.snapshot, id: prepared.id, reviewId: diagramProgress(prepared).reviewId }), /Restart diagram generation.*mandatory C4/);
+		assert.equal(calls, 0, 'obsolete compact jobs cannot start inference or publish through the native API');
 		const done = await advanceDiagramImport(prepared, previous, previous.state, diagramProgress(prepared).reviewId, undefined, provider);
 		assert.equal(calls, 1);
 		const model = done.model;
@@ -45,7 +47,7 @@ for (const record of records) {
 
 const plannedRecords = JSON.parse(await readFile(new URL('./fixtures/real-diagrams/planned-terra.json', import.meta.url), 'utf8'));
 for (const record of plannedRecords) {
-	test(`recorded real plan and typed diagrams: ${record.case}`, async t => {
+	test(`historical plan without mandatory C4 architecture is rejected: ${record.case}`, async t => {
 		const root = await mkdtemp(join(tmpdir(), 'ordito-real-plan-'));
 		t.after(() => rm(root, { recursive: true, force: true }));
 		for (const [file, source] of Object.entries(record.files)) { await mkdir(dirname(join(root, file)), { recursive: true }); await writeFile(join(root, file), source); }
@@ -59,12 +61,10 @@ for (const record of plannedRecords) {
 		const call = async request => JSON.parse(await engine.execute(JSON.stringify(request)));
 		const initial = await call({ operation: 'import', root });
 		const config = { version: 1, provider: 'codex', connection: 'cli', model: record.model, executable: 'codex', maxCalls: 1, timeoutMs: 180000, maxContextBytes: 262144 };
-		let progress = await call({ operation: 'diagramPrepare', snapshot: initial.snapshot, config: JSON.stringify(config) });
-		while (progress.status !== 'complete') { progress = await call({ operation: progress.status === 'plan' ? 'diagramApprovePlan' : 'diagramStep', snapshot: initial.snapshot, id: progress.id, reviewId: progress.reviewId }); }
-		assert.equal(calls, record.calls.length);
-		const { model } = await readSnapshot(progress.context.snapshot);
-		assert.deepEqual(model.views.map(view => view.kind).sort(), progress.plan.map(item => item.kind).sort());
-		assert.ok(model.views.some(view => view.kind === 'sequence') && model.views.some(view => view.kind === 'state'));
+		const progress = await call({ operation: 'diagramPrepare', snapshot: initial.snapshot, config: JSON.stringify(config) });
+		await assert.rejects(call({ operation: 'diagramStep', snapshot: initial.snapshot, id: progress.id, reviewId: progress.reviewId }), /incomplete.*mandatory C4 coverage/);
+		assert.equal(calls, 1, 'reject the historical plan without inventing additional recorded provider outputs');
+		assert.equal((await call({ operation: 'inspect', snapshot: initial.snapshot })).diagramState, 'index');
 		for (const [file, source] of Object.entries(record.files)) { assert.equal(await readFile(join(root, file), 'utf8'), source); }
 	});
 }

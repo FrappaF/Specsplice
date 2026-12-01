@@ -11,14 +11,39 @@ export function expandDiagramContext(context) {
 export function compactDiagramReply(context, value) {
 	const result = compactReply(context, value);
 	if (context.workflow !== 'planned-v1') { return result; }
+	if (result.plan?.some(item => item.key === 'fixture-containers')) { return result; }
 	const refs = [...result.elements.map(item => item.symbol), ...result.concepts.map(item => 'c:' + item.key)];
 	const focus = refs.length ? refs : context.responsibilities.map(item => item.ref);
 	const first = { ...result.overview, kind: 'structure', feature: null, focus: (focus.length ? focus : [context.required[0]?.ref ?? 'u0']).slice(0, 24) };
-	return { notation: { elements: [], relations: [] }, ...result, diagrams: [], plan: [first, ...result.diagrams.filter(item => item.nodes.length > 1 || item.relations.length).map(({ nodes, relations, ...item }) => ({ ...item, focus: nodes.slice(0, 24) }))] };
+	const plan = [first, ...result.diagrams.filter(item => item.nodes.length > 1 || item.relations.length).map(({ nodes, relations, ...item }) => ({ ...item, focus: nodes.slice(0, 24) }))];
+	// These simulated providers author a small, source-anchored runtime explicitly. Historical recordings never use this adapter.
+	if (context.step === 'project' || context.step === 'overview') {
+		const source = (context.sourceCatalog?.[0] ?? context.required[0]).ref;
+		const feature = result.features[0]?.key ?? context.features[0]?.key;
+		result.concepts.push(...[
+			{ key: 'fixture-system', kind: 'system', name: 'Fixture System', parent: null },
+			{ key: 'fixture-container', kind: 'container', name: 'Fixture Runtime', parent: 'c:fixture-system' },
+			{ key: 'fixture-component', kind: 'component', name: 'Fixture Module', parent: 'c:fixture-container' }
+		].map(item => ({ ...item, feature, description: 'Authored runtime boundary for the simulated test provider.', source })));
+		plan.push(
+			{ key: 'fixture-containers', name: 'Fixture Containers', kind: 'c4Container', feature: null, intent: 'Authored runtime container boundary', focus: ['c:fixture-system', 'c:fixture-container'] },
+			{ key: 'fixture-components', name: 'Fixture Components', kind: 'c4Component', feature: null, intent: 'Authored internal runtime responsibility', focus: ['c:fixture-container', 'c:fixture-component'] }
+		);
+	}
+	return { notation: { elements: [], relations: [] }, ...result, diagrams: [], plan };
 }
+
+export const isFixtureArchitectureElement = element => ['Fixture System', 'Fixture Runtime', 'Fixture Module'].includes(element.name);
+export const domainElements = model => model.semantics.elements.filter(element => !isFixtureArchitectureElement(element));
+export const domainViews = model => model.views.filter(view => !['Fixture Containers', 'Fixture Components'].includes(view.name));
+export const domainNodes = (model, view) => view.nodes.filter(node => !isFixtureArchitectureElement(model.semantics.elements.find(element => element.id === node.elementId)));
 
 /** Simulated view construction is deliberately separate from real-model replay. */
 export function plannedDiagramReply(context) {
+	if (context.diagram.kind === 'c4Container' || context.diagram.kind === 'c4Component') {
+		const nodes = context.diagram.focus;
+		return { connections: [], questions: [], nodes, relations: context.graph.relations.filter(item => nodes.includes(item.from) && nodes.includes(item.to)).map(item => item.key) };
+	}
 	const connected = new Set(context.graph.relations.flatMap(item => [item.from, item.to]));
 	return { ...(context.notationRule ? { connections: [] } : {}), questions: [], nodes: context.graph.elements.filter(item => !connected.size || connected.has(item.ref)).map(item => item.ref).slice(0, 24), relations: context.graph.relations.map(item => item.key) };
 }

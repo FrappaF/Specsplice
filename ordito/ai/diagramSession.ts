@@ -21,8 +21,9 @@ import { lookupDiagramElements, type DiagramElementLookup } from '../../src/vs/w
 import { projectDescriptiveActivity } from '../../src/vs/workbench/contrib/ordito/common/descriptiveActivity.ts';
 import { explorationReadiness } from '../../src/vs/workbench/contrib/ordito/common/modelExploration.ts';
 import { inspectDiagramQuality, renderDiagramPreview } from '../../src/vs/workbench/contrib/ordito/common/diagramPreview.ts';
+import { getMandatoryC4Coverage } from '../../src/vs/workbench/contrib/ordito/common/diagramC4Coverage.ts';
 import { isDisclosableSource } from '../code-import/paths.ts';
-import { diagramFeatureCatalog, diagramFeatureStage, diagramProjectBlockers, diagramProjectProposal, projectDrafts, stageDiagramProject, validateDiagramPlan, type DiagramFeature, type DiagramFeatureCatalog, type DiagramFeaturePlan, type DiagramPlan, type DiagramPlanItem } from './diagramProject.ts';
+import { diagramFeatureCatalog, diagramFeatureStage, diagramProjectBlockers, diagramProjectProposal, projectDrafts, scheduleMandatoryC4Diagrams, stageDiagramProject, validateDiagramPlan, type DiagramFeature, type DiagramFeatureCatalog, type DiagramFeaturePlan, type DiagramPlan, type DiagramPlanItem } from './diagramProject.ts';
 import { notationNodeSize } from '../../src/vs/workbench/contrib/ordito/common/diagramLayout.ts';
 import { checkpointToolAllowed, diagramCheckpointSchema, sameDiagramCheckpoint, type DiagramCheckpoint } from './diagramCheckpoint.ts';
 import { auditCorrectionContent, auditDiagram, auditDraftRevision, auditInventory, auditReuse, auditTouchesViews } from './diagramAudit.ts';
@@ -76,7 +77,7 @@ async function explorationLock<T>(root: string, task: () => Promise<T>): Promise
 
 function featureStage(session: DiagramExplorationSession): { phase: DiagramCheckpoint['phase'] | 'review'; nextFeatureId?: string; nextTaskId?: string; nextFindingId?: string } {
 	const stage = diagramFeatureStage(session.catalogNeedsRefresh ? undefined : session.featureCatalog, session.featurePlans ?? [], session.plan, session.tasks);
-	if (stage.phase !== 'review' || !session.featureWorkflow || session.publication?.status === 'applied') { return stage; }
+	if (stage.phase !== 'review' || !session.featureWorkflow || isCompletedPublication(session)) { return stage; }
 	if (!session.audit) { return { phase: 'audit' }; }
 	const finding = session.audit.report.findings.find(finding => !finding.resolution);
 	return finding ? { phase: 'repair', nextFindingId: finding.id } : stage;
@@ -85,6 +86,11 @@ function featureStage(session: DiagramExplorationSession): { phase: DiagramCheck
 /** Audit repairs are replayed after the original plan, leaving its task assignments intact. */
 function allProposals(session: DiagramExplorationSession): DiagramProposal[] {
 	return [...session.proposals, ...session.audit?.proposals ?? []];
+}
+
+/** A saved applied receipt describes completion only until new unpublished drafts are introduced. */
+function isCompletedPublication(session: DiagramExplorationSession): boolean {
+	return session.publication?.status === 'applied' && !projectDrafts(allProposals(session)).length;
 }
 
 /** Resume a partially inspected draft set only while the source and diagram revisions match. */
@@ -128,6 +134,10 @@ function projectBlockers(session: DiagramExplorationSession): string[] {
 		else if (stage.phase === 'repair') { blockers.unshift('diagramAuditRepairRequired:' + stage.nextFindingId); }
 	}
 	return blockers;
+}
+
+function mandatoryC4Blockers(session: DiagramExplorationSession, model: SemanticModelV4): string[] {
+	return session.workflow === 'project' && !isCompletedPublication(session) ? getMandatoryC4Coverage(model).map(gap => `${gap.code}:${gap.subjectId ?? 'architecture'}`) : [];
 }
 
 function sessionSummary(session: DiagramExplorationSession, blockers: string[]) {
@@ -264,9 +274,16 @@ function saveFeaturePlan(session: DiagramExplorationSession, input: { featureId?
 	session.tasks = session.plan.items.map(item => session.tasks.find(task => task.id === item.id) ?? { id: item.id, intent: item.intent, status: 'queued', gaps: [] });
 }
 
-function validateFeatureProposal(model: SemanticModelV4, catalog: DiagramFeatureCatalog, item: DiagramPlanItem, proposal: DiagramProposal): void {
+function validateFeatureProposal(model: SemanticModelV4, catalog: DiagramFeatureCatalog, item: DiagramPlanItem, proposal: DiagramProposal, candidate = model): void {
 	const view = proposal.patch.find(patch => patch.collection === 'views' && patch.value)?.value as ModelView | undefined;
 	if (!view || view.name !== item.name || view.kind !== item.viewKind) { throw new Error('plannedProposalScopeMismatch'); }
+	if (item.requiredC4) {
+		if (item.requiredC4SubjectId && view.subjectId !== item.requiredC4SubjectId) { throw new Error('mandatoryC4SubjectMismatch'); }
+		if (proposal.status !== 'ready') { return; }
+		const missing = getMandatoryC4Coverage(candidate).filter(gap => gap.viewKind === view.kind && (!gap.subjectId || gap.subjectId === view.subjectId));
+		if (missing.length) { throw new Error('mandatoryC4DiagramIncomplete:' + missing.map(gap => gap.code).join(',')); }
+		return;
+	}
 	if (!item.featureId) {
 		if (view.featureId) { throw new Error('plannedProposalScopeMismatch'); }
 		return;
@@ -337,8 +354,9 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		const session = await readExplorationSession(root, request.sessionId);
 		if (session.projectId !== initial.state.projectId) { throw new Error('sessionProjectMismatch'); }
 		const staged = session.workflow === 'project' ? stageDiagramProject(architecture(initial), allProposals(session)) : { model: architecture(initial), blockers: [] };
+		if (session.workflow === 'project') { scheduleMandatoryC4Diagrams(staged.model, session); }
 		const toolActivity = session.calls.slice(-30).map(call => ({ id: call.id, tool: currentToolName(call.tool), turnId: call.turnId, state: call.diagnostics?.length && call.status === 'complete' ? 'failed' : call.status }));
-		return { version: 2, sessionId: session.id, sourceRevision: initial.state.revision, indexRevision: initial.state.revision, semanticRevision: await diagramModelRevision(staged.model), capabilities: explorationCapabilities(initial.state), data: { ...sessionSummary(session, staged.blockers), toolActivity }, diagnostics: [] };
+		return { version: 2, sessionId: session.id, sourceRevision: initial.state.revision, indexRevision: initial.state.revision, semanticRevision: await diagramModelRevision(staged.model), capabilities: explorationCapabilities(initial.state), data: { ...sessionSummary(session, [...staged.blockers, ...mandatoryC4Blockers(session, staged.model)]), toolActivity }, diagnostics: [] };
 	}
 
 	return explorationLock(root, async () => {
@@ -377,9 +395,10 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		}
 		queryState.revision = contentHash(state.revision + indexScopeRevision(queryState));
 		reopenAffectedTasks(queryState, session, generated.blockedProposalIds);
-		if (session.audit && session.publication?.status !== 'applied' && (session.audit.sourceRevision !== queryState.revision || session.audit.draftRevision !== auditDraftRevision(generated.model) || generated.blockers.length || diagramProjectBlockers(session.plan, session.tasks, session.proposals).length)) { delete session.audit; }
+		if (session.audit && !isCompletedPublication(session) && (session.audit.sourceRevision !== queryState.revision || session.audit.draftRevision !== auditDraftRevision(generated.model) || generated.blockers.length || diagramProjectBlockers(session.plan, session.tasks, session.proposals).length)) { delete session.audit; }
 		const corrected = session.audit?.proposals.length ? stageDiagramProject(generated.model, session.audit.proposals) : generated;
 		const model = corrected.model, semanticRevision = corrected === generated ? generatedRevision : await diagramModelRevision(model);
+		if (session.workflow === 'project' && scheduleMandatoryC4Diagrams(model, session)) { delete session.audit; }
 		const stagingBlockers = corrected === generated ? generated.blockers : [...generated.blockers, ...corrected.blockers];
 		for (const evidence of model.foundation.evidence ?? []) { if (!session.evidence.some(entry => entry.id === evidence.id)) { session.evidence.push(evidence); } }
 		const capabilities = explorationCapabilities(state);
@@ -389,7 +408,7 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		for (const occurrence of model.foundation.occurrences) { if (occurrence.evidenceIds?.some(id => staleEvidence.has(id))) { affected.add(occurrence.id); } }
 		for (const scenario of model.foundation.interactions) { if (scenario.description?.evidenceIds.some(id => staleEvidence.has(id)) || scenario.occurrenceIds.some(id => affected.has(id))) { affected.add(scenario.id); } }
 		const invalidation = { evidenceIds: [...staleEvidence], objectIds: [...affected], viewIds: model.views.filter(view => view.nodes.some(node => affected.has(node.elementId)) || view.relationIds.some(id => affected.has(id)) || affected.has(view.interactionId ?? '')).map(view => view.id), queryIds: session.queries.filter(query => query.revision !== indexScopeRevision(queryState, query.filePrefix)).map(query => query.id) };
-		const summary = () => ({ ...sessionSummary(session, stagingBlockers), invalidation, sourceChanged: state.revision !== snapshot.state.revision });
+		const summary = () => ({ ...sessionSummary(session, [...stagingBlockers, ...mandatoryC4Blockers(session, model)]), invalidation, sourceChanged: state.revision !== snapshot.state.revision });
 		if (request.action === 'budget') {
 			if (request.budgetIncrease) { extendBudget(session, request.budgetIncrease, Date.now()); }
 			else if (request.budget) { session.budget = budget(request.budget); session.created = Date.now(); }
@@ -399,9 +418,9 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		if (request.action === 'open') { await save(session); return envelope(summary()); }
 		if (request.action === 'review' || request.action === 'publishAll') {
 			if (session.workflow !== 'project') { throw new Error('projectWorkflowRequired'); }
-			if (request.action === 'publishAll' && session.publication?.status === 'applied' && session.publication.proposalId === request.reviewId) { return envelope({ applied: true, snapshot: snapshot.directory }); }
+			if (request.action === 'publishAll' && isCompletedPublication(session) && session.publication!.proposalId === request.reviewId) { return envelope({ applied: true, snapshot: snapshot.directory }); }
 			const proposals = allProposals(session), drafts = projectDrafts(proposals);
-			const blockers = [...stagingBlockers, ...projectBlockers(session)];
+			const blockers = [...stagingBlockers, ...projectBlockers(session), ...mandatoryC4Blockers(session, model)];
 			if (!drafts.length) { blockers.push('noDiagramDrafts'); }
 			for (const draft of drafts) { try { await verifyProposal(queryState, session, draft); } catch (error) { blockers.push(error instanceof Error ? error.message : String(error)); } }
 			const catalogEvidence = [...new Set(session.featureCatalog?.features.flatMap(feature => feature.evidenceIds) ?? [])];
@@ -489,6 +508,7 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 			const toolModel = beforeId ? stageTaskModel(publishedModel, session, beforeId) : taskModel;
 			if (beforeId && tool === 'ordito_model_propose' && (args as DiagramProposalRequest).baseSemanticRevision !== await diagramModelRevision(taskModel)) { throw new Error('staleSemanticRevision'); }
 			let data = diagnostics.length ? {} : await dispatchTool(tool, args, queryState, toolModel, session, signal, !!scope);
+			if (!diagnostics.length && session.workflow === 'project' && scheduleMandatoryC4Diagrams(stageDiagramProject(publishedModel, allProposals(session)).model, session)) { delete session.audit; }
 			signal?.throwIfAborted();
 			const inspection = auditRevision && !diagnostics.length ? auditReceipt(session, auditRevision, tool, args, data) : undefined;
 			if (auditCoverage && tool === 'ordito_audit_inventory' && !diagnostics.length) { data = { ...data, inspection: auditCoverage }; }
@@ -554,6 +574,7 @@ async function repairAudit(state: CodeImport, model: SemanticModelV4, session: D
 		proposals.push(proposal);
 	}
 	if (auditCorrectionContent(candidate) === auditCorrectionContent(model)) { throw new Error('diagramAuditCorrectionRequired'); }
+	if (getMandatoryC4Coverage(candidate).length) { throw new Error('mandatoryC4AuditRepairIncomplete'); }
 	const patches = proposals.flatMap(proposal => proposal.patch);
 	const addsMissingView = finding.category === 'missing' && patches.some(patch => patch.collection === 'views' && patch.before === null && patch.value);
 	if (finding.viewIds.length && !addsMissingView && !auditTouchesViews(model, patches, finding.viewIds)) { throw new Error('diagramAuditCorrectionUnrelated'); }
@@ -600,9 +621,9 @@ async function dispatchTool(tool: string, value: object, state: CodeImport, mode
 		const input = value as { cursor?: string; limit?: number }, files = state.files.map(file => ({ path: file.file, revision: file.revision ?? null, language: file.language ?? 'text', role: sourceRole(file.file), status: file.status, symbols: file.declarations.length, exclusions: file.diagnostics.map(item => item.code) }));
 		const entrypoints = state.files.filter(file => sourceRole(file.file) === 'runtime' && /(^|\/)(main|index|app|server|cli|__main__)([.\/]|$)/i.test(file.file)).slice(0, 20).map(file => ({ file: file.file, revision: file.revision ?? null, classification: 'candidate' }));
 		const map = [...new Set(state.files.filter(file => file.status !== 'excluded').map(file => file.file.includes('/') ? file.file.split('/')[0] : '.'))].map(directory => ({ directory, files: state.files.filter(file => directory === '.' ? !file.file.includes('/') : file.file.startsWith(directory + '/')).length })).sort((a, b) => b.files - a.files).slice(0, 20);
-		const resume = sessionSummary(session, []);
+		const resume = sessionSummary(session, mandatoryC4Blockers(session, model));
 		const exploration = bounded ? checkpointInspection(session, resume, model) : { ...featureSessionSummary(session), plan: resume.plan, tasks: resume.tasks, blockers: resume.batch?.blockers ?? [], budgetStatus: resume.budgetStatus, drafts: resume.proposals.map(proposal => ({ ...proposal, views: proposal.views.map(view => { const value = view as ModelView; return { id: value.id, name: value.name, kind: value.kind, featureId: value.featureId }; }) })) };
-		return { exploration, projectId: state.projectId, proposalGuide: { example: diagramProposalExample, commandKinds: [...commandValidators.keys()] }, viewCapabilities: { catalog: diagramViewCatalog, behavior: ['sequence', 'activity'], descriptiveStates: 'unsupported', viewsPerProposal: 1 }, entrypoints, map, files: explorationPage(files, state.revision, {}, input.cursor, input.limit ?? (bounded ? 15 : undefined)), coverage: { inventory: { total: files.length, excluded: files.filter(file => file.status === 'excluded').length }, analyzer: explorationCapabilities(state), understanding: { exploredEvidence: session.evidence.length, unexploredFiles: files.filter(file => !session.evidence.some(entry => entry.file === file.path)).length, complete: false } }, views: explorationPage(model.views.map(({ id, name, kind, featureId }) => ({ id, name, kind, ...(featureId ? { featureId } : {}) })), contentHash(canonicalJson(model.views)), { collection: 'views', id: null, relatedTo: null }, undefined, 20), budget: session.budget, usage: session.usage };
+		return { exploration, projectId: state.projectId, proposalGuide: { example: diagramProposalExample, commandKinds: [...commandValidators.keys()] }, viewCapabilities: { catalog: diagramViewCatalog, behavior: ['sequence', 'activity'], descriptiveStates: 'unsupported', viewsPerProposal: 1 }, entrypoints, map, files: explorationPage(files, state.revision, {}, input.cursor, input.limit ?? (bounded ? 15 : undefined)), coverage: { mandatoryC4: { gaps: getMandatoryC4Coverage(model), complete: !getMandatoryC4Coverage(model).length }, inventory: { total: files.length, excluded: files.filter(file => file.status === 'excluded').length }, analyzer: explorationCapabilities(state), understanding: { exploredEvidence: session.evidence.length, unexploredFiles: files.filter(file => !session.evidence.some(entry => entry.file === file.path)).length, complete: false } }, views: explorationPage(model.views.map(({ id, name, kind, featureId }) => ({ id, name, kind, ...(featureId ? { featureId } : {}) })), contentHash(canonicalJson(model.views)), { collection: 'views', id: null, relatedTo: null }, undefined, 20), budget: session.budget, usage: session.usage };
 	}
 	if (tool === 'ordito_source_search') {
 		const result = await searchExplorationSource(state, value as Parameters<typeof searchExplorationSource>[1], signal);
@@ -653,7 +674,7 @@ async function dispatchTool(tool: string, value: object, state: CodeImport, mode
 		if (input.supersedes && (!reserved || reserved.status === 'applied' || reserved.discardedReason)) { throw new Error('supersededProposalUnavailable'); }
 		const proposal = await proposeDiagramModel(model, session.workflow === 'project' && input.supersedes ? { ...input, baseSemanticRevision: await diagramModelRevision(model) } : input, session.evidence, undefined, reserved);
 		if (task) {
-			validateFeatureProposal(model, session.featureCatalog!, session.plan!.items.find(item => item.id === taskId)!, proposal);
+			validateFeatureProposal(model, session.featureCatalog!, session.plan!.items.find(item => item.id === taskId)!, proposal, proposal.status === 'ready' ? applyDiagramProposal(model, proposal) : model);
 			task.proposalId = proposal.id;
 			delete task.previewedProposalId;
 		}
@@ -698,11 +719,13 @@ async function dispatchTool(tool: string, value: object, state: CodeImport, mode
 		if (session.workflow === 'project') {
 			if (!session.plan?.items.some(item => item.id === task.id)) { throw new Error('unknownPlannedDiagram'); }
 			const item = session.plan.items.find(item => item.id === task.id)!;
+			if (item.requiredC4 && task.status === 'cancelled') { throw new Error('mandatoryC4DiagramCannotBeCancelled'); }
 			if (session.featureWorkflow) { verifyTaskProgress(session, task, item); }
 			if (['running', 'ready'].includes(task.status) && [...item.dependsOn, ...(item.parentId ? [item.parentId] : [])].some(id => !session.tasks.some(task => task.id === id && ['ready', 'applied'].includes(task.status)))) { throw new Error('plannedDependencyNotReady'); }
 			if (task.status === 'ready') {
 				const proposal = projectDrafts(session.proposals).find(entry => entry.id === task.proposalId);
 				if (!proposal || proposal.status !== 'ready' || !proposal.patch.some(patch => patch.collection === 'views' && (patch.value as { kind?: string; name?: string } | null)?.kind === item.viewKind && (patch.value as { name?: string }).name === item.name)) { throw new Error('plannedProposalNotReady'); }
+				if (item.requiredC4 && !session.featureWorkflow) { validateFeatureProposal(model, session.featureCatalog ?? { revision: '', features: [] }, item, proposal); }
 				if (session.featureWorkflow) {
 					await verifyProposal(state, session, proposal);
 					validateFeatureProposal(model, session.featureCatalog!, item, proposal);

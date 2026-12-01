@@ -1,6 +1,6 @@
 import '../../scripts/source-loader.mjs';
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -8,10 +8,37 @@ import type { Client as McpClient } from '@modelcontextprotocol/sdk/client/index
 import type { StdioClientTransport as McpTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { CodeAiProgress, CodeDiagramCheckpointResult, CodeDiagramExploration } from '../../../src/vs/workbench/contrib/ordito/common/codeBridge.ts';
 import type { DiagramExplorationResult, ExplorationRequest } from '../diagramSession.ts';
+import type { SemanticModelV4 } from '../../../src/vs/workbench/contrib/ordito/common/modelTypes.ts';
 
 const { createCodeEngine } = await import('../../runtime/nativeHost.ts');
 const { validateCodeRequest } = await import('../../runtime/codeProtocol.ts');
 const { executeDiagramExploration, readExplorationSession } = await import('../diagramSession.ts');
+const { emptyFoundation } = await import('../../../src/vs/workbench/contrib/ordito/common/modelFoundation.ts');
+const { getMandatoryC4Coverage } = await import('../../../src/vs/workbench/contrib/ordito/common/diagramC4Coverage.ts');
+
+/** Keep this deadline fixture focused on resuming planned work in an already documented project. */
+async function seedC4Architecture(modelFile: string): Promise<void> {
+	const imported = JSON.parse(await readFile(modelFile, 'utf8'));
+	const architecture: SemanticModelV4 = {
+		version: 5, id: imported.id, name: imported.name,
+		semantics: { elements: [
+			{ id: 'architecture.system', name: 'Marketplace', kind: 'system', scope: 'governed' },
+			{ id: 'architecture.container', name: 'HTTP Application', kind: 'container', runtimeKind: 'service' },
+			{ id: 'architecture.component', name: 'HTTP Entry Point', kind: 'component' },
+		], relations: [] },
+		views: [
+			{ id: 'architecture.containers', name: 'Marketplace Containers', kind: 'c4Container', subjectId: 'architecture.system', contextIds: [], nodes: [{ elementId: 'architecture.system', x: 0, y: 0 }, { elementId: 'architecture.container', x: 260, y: 0 }], relationIds: [] },
+			{ id: 'architecture.components', name: 'HTTP Application Components', kind: 'c4Component', subjectId: 'architecture.container', contextIds: [], nodes: [{ elementId: 'architecture.container', x: 0, y: 0 }, { elementId: 'architecture.component', x: 260, y: 0 }], relationIds: [] },
+		],
+		codeMappings: [], verifications: [],
+		foundation: { ...emptyFoundation(), ownership: [
+			{ id: 'architecture.ownsContainer', ownerId: 'architecture.system', elementId: 'architecture.container', role: 'architecture' },
+			{ id: 'architecture.ownsComponent', ownerId: 'architecture.container', elementId: 'architecture.component', role: 'architecture' },
+		] },
+	};
+	assert.deepEqual(getMandatoryC4Coverage(architecture), []);
+	await writeFile(modelFile, JSON.stringify(architecture));
+}
 
 type FakeTask = {
 	id: string;
@@ -64,13 +91,13 @@ async function fakeProvider(Client: typeof McpClient, StdioClientTransport: type
 				return items;
 			};
 			const inventory = await call<{ views: { id: string; name: string }[]; files: { items: { file: string; revision: string }[] } }>('ordito_audit_inventory');
-			assert.deepEqual(inventory.data.views.map(view => view.name), ['Marketplace · Overview', 'Checkout Structure', 'Returns Structure']);
+			assert.deepEqual(inventory.data.views.map(view => view.name), ['Marketplace Containers', 'HTTP Application Components', 'Marketplace · Overview', 'Checkout Structure', 'Returns Structure']);
 			for (const { id } of inventory.data.views) { await readObjects('ordito_audit_diagram', { viewId: id }); }
 			const orders = inventory.data.files.items.find(file => file.file === 'src/orders.mjs');
 			assert.ok(orders);
 			await call('ordito_source_read', { file: orders.file, revision: orders.revision });
 			const reuse = await readObjects<{ name: string; viewIds: string[] }>('ordito_audit_reuse');
-			assert.equal(reuse.find(object => object.name === 'Order Store')?.viewIds.length, inventory.data.views.length);
+			assert.equal(reuse.find(object => object.name === 'Order Store')?.viewIds.length, 3);
 			const report = await call<{ checkpointComplete?: boolean }>('ordito_audit_submit', { summary: 'Verified the shared order store across all three views.', findings: [] });
 			assert.equal(report.data.checkpointComplete, true);
 			await writeFile(output, 'Audit completed.');
@@ -140,7 +167,8 @@ test('Marketplace overview resumes its saved preview after a provider deadline',
 		`await (${fakeProvider.toString()})(Client, StdioClientTransport);\n`,
 	].join('\n'), { mode: 0o700 });
 	const engine = createCodeEngine();
-	const { snapshot } = JSON.parse(await engine.execute(JSON.stringify({ operation: 'import', root })));
+	const { snapshot, model } = JSON.parse(await engine.execute(JSON.stringify({ operation: 'import', root })));
+	await seedC4Architecture(model);
 	const { sessionId } = await executeDiagramExploration(snapshot, { action: 'open', workflow: 'project', featureWorkflow: true });
 	const call = <Data>(action: ExplorationRequest['action'], arguments_: Partial<ExplorationRequest> = {}) => executeDiagramExploration(snapshot, { action, sessionId, ...arguments_ }) as Promise<ToolResult<Data>>;
 	const tool = async <Data>(name: string, arguments_: object) => {
