@@ -1,0 +1,13 @@
+{
+  "name": "specsplice",
+  "displayName": "Specsplice",
+  "description": "Visual design and AI-assisted collaborative development.",
+  "version": "0.0.1",
+  "private": true,
+  "engines": {"vscode": "^1.85.0", "node": ">=22"},
+  "main": "./src/extension.js",
+  "categories": ["Visualization"],
+  "activationEvents": ["onCommand:specsplice.open"],
+  "contributes": {"commands": [{"command": "specsplice.open", "title": "Specsplice: Open Visual Model"}]},
+  "scripts": {"check": "node --check src/extension.js && node --check src/model.js && node --check desktop/smoke.cjs", "test": "node --test"}
+}

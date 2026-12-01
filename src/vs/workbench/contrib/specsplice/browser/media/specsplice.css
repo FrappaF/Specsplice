@@ -1,0 +1,4284 @@
+.specsplice-shell {
+	display: flex;
+	flex-direction: column;
+	color: var(--vscode-editor-foreground);
+	background: var(--vscode-editor-background);
+	font-size: var(--vscode-fontSize-body1);
+	font-weight: var(--vscode-fontWeight-regular);
+	container-type: inline-size;
+}
+
+.specsplice-shell .specsplice-navigation,
+.specsplice-shell .specsplice-tools {
+	display: flex;
+	flex-wrap: wrap;
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	padding: var(--vscode-spacing-size80);
+	gap: var(--vscode-spacing-size80);
+}
+
+.specsplice-shell button,
+.specsplice-sidebar button,
+.specsplice-shell summary,
+.specsplice-sidebar summary {
+	font: inherit;
+	text-align: left;
+	color: var(--vscode-button-secondaryForeground);
+	background: var(--vscode-button-secondaryBackground);
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, transparent);
+	border-radius: var(--vscode-cornerRadius-small);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+	margin: 0 var(--vscode-spacing-size80) var(--vscode-spacing-size80) 0;
+	cursor: pointer;
+	min-height: 24px;
+	box-sizing: border-box;
+}
+
+.specsplice-shell button:hover,
+.specsplice-sidebar button:hover,
+.specsplice-shell summary:hover,
+.specsplice-sidebar summary:hover {
+	background: var(--vscode-button-secondaryHoverBackground);
+}
+
+.specsplice-shell button:focus-visible,
+.specsplice-sidebar button:focus-visible,
+.specsplice-shell summary:focus-visible,
+.specsplice-sidebar summary:focus-visible,
+.specsplice-shell .specsplice-canvas-scroll:focus-visible {
+	outline: 2px solid var(--vscode-focusBorder);
+	outline-offset: 2px;
+}
+
+.specsplice-shell button[aria-current="true"],
+.specsplice-shell button[aria-pressed="true"],
+.specsplice-sidebar button[aria-current="true"] {
+	color: var(--vscode-list-activeSelectionForeground);
+	background: var(--vscode-list-activeSelectionBackground);
+}
+
+.specsplice-shell button:disabled {
+	color: var(--vscode-disabledForeground);
+	cursor: default;
+}
+
+.specsplice-shell .specsplice-content {
+	box-sizing: border-box;
+	padding: var(--vscode-spacing-size240);
+	overflow: auto;
+	flex: 1;
+	min-height: 0;
+	min-width: 0;
+}
+
+.specsplice-shell.specsplice-blueprint-mode .specsplice-content {
+	padding: 0;
+}
+
+.specsplice-shell .specsplice-blueprint-editor {
+	display: grid;
+	grid-template-columns: minmax(145px, 240px) minmax(0, 1fr);
+	grid-template-rows: 1fr auto;
+	min-height: 100%;
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-activities {
+	padding: var(--vscode-spacing-size120);
+	background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+	border-inline-end: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-area-nav > button,
+.specsplice-blueprint-editor .specsplice-blueprint-activity-list > button {
+	display: block;
+	width: 100%;
+	background: transparent;
+	color: inherit;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-activity-list > button[aria-current="true"] {
+	color: var(--vscode-list-activeSelectionForeground);
+	background: var(--vscode-list-activeSelectionBackground);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-area-nav > button {
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-area-nav > button[aria-expanded]::after {
+	content: '›';
+	float: inline-end;
+	margin-inline-start: var(--vscode-spacing-size80);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-area-nav > button[aria-expanded="true"]::after {
+	transform: rotate(90deg);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-activity-list {
+	padding-inline-start: var(--vscode-spacing-size120);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-main {
+	min-width: 0;
+	padding: var(--vscode-spacing-size240);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-sheet {
+	max-width: 960px;
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-heading,
+.specsplice-blueprint-editor .specsplice-blueprint-record {
+	margin-bottom: var(--vscode-spacing-size200);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-path {
+	color: var(--vscode-textLink-foreground);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	margin: 0 0 var(--vscode-spacing-size80);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-title,
+.specsplice-blueprint-editor .specsplice-blueprint-record-title,
+.specsplice-blueprint-editor .specsplice-blueprint-actions {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size80);
+}
+
+.specsplice-blueprint-editor :is(h2, h3) {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-note,
+.specsplice-blueprint-editor .specsplice-blueprint-status {
+	color: var(--vscode-descriptionForeground);
+	overflow-wrap: anywhere;
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-note {
+	margin: var(--vscode-spacing-size80) 0;
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-record {
+	max-width: 360px;
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-group {
+	padding-block: var(--vscode-spacing-size160);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-group + .specsplice-blueprint-group,
+.specsplice-blueprint-editor .specsplice-blueprint-review {
+	border-top: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-group > h3 {
+	margin-bottom: var(--vscode-spacing-size120);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-field {
+	display: grid;
+	gap: var(--vscode-spacing-size40);
+	min-width: 0;
+	max-width: 100%;
+	margin-bottom: var(--vscode-spacing-size120);
+}
+
+.specsplice-blueprint-editor :is(input:not([type="checkbox"]), select, textarea) {
+	box-sizing: border-box;
+	width: 100%;
+	min-width: 0;
+	min-height: 28px;
+	color: var(--vscode-input-foreground);
+	background: var(--vscode-input-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-input-border, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-small);
+	font: inherit;
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size80);
+}
+
+.specsplice-blueprint-editor textarea {
+	resize: vertical;
+}
+
+.specsplice-blueprint-editor :is(input, select, textarea):focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: 1px;
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-check {
+	display: flex;
+	flex-direction: row-reverse;
+	align-items: center;
+	justify-content: start;
+	gap: var(--vscode-spacing-size80);
+}
+
+.specsplice-blueprint-editor :is(.specsplice-blueprint-fields, .specsplice-blueprint-form-row, .specsplice-blueprint-collection-row) {
+	display: flex;
+	align-items: start;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size80);
+}
+
+.specsplice-blueprint-editor :is(.specsplice-blueprint-fields, .specsplice-blueprint-form-row, .specsplice-blueprint-collection-row) > .specsplice-blueprint-field {
+	flex: 1 1 120px;
+}
+
+.specsplice-blueprint-editor :is(.specsplice-blueprint-form-row, .specsplice-blueprint-collection-row) {
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	margin-bottom: var(--vscode-spacing-size120);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-form-fieldset {
+	min-inline-size: 0;
+	border: 0;
+	padding: 0;
+	margin: 0;
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-c4-grid {
+	border-collapse: collapse;
+	width: 100%;
+	margin-block: var(--vscode-spacing-size120);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-c4-grid :is(td, th) {
+	padding: var(--vscode-spacing-size80);
+	text-align: start;
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	overflow-wrap: anywhere;
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-c4-grid td .specsplice-blueprint-field {
+	margin: 0;
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-c4-grid td .specsplice-blueprint-field > span {
+	display: none;
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-c4-name > small {
+	display: block;
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-c4-preview {
+	padding: var(--vscode-spacing-size120);
+	background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+	border: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	border-radius: var(--vscode-cornerRadius-small);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-review {
+	padding: var(--vscode-spacing-size160) 0;
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-review ul {
+	padding-inline-start: var(--vscode-spacing-size240);
+	overflow-wrap: anywhere;
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-error {
+	color: var(--vscode-errorForeground);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-footer {
+	position: sticky;
+	bottom: 0;
+	z-index: 1;
+	grid-column: 1 / -1;
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size120) var(--vscode-spacing-size240);
+	background: var(--vscode-editor-background);
+	border-top: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-footer button {
+	margin: 0;
+}
+
+.specsplice-blueprint-editor button[aria-disabled="true"] {
+	cursor: default;
+	opacity: 0.6;
+}
+
+.specsplice-blueprint-editor .specsplice-blueprint-footer[hidden] {
+	display: none;
+}
+
+@container (min-width: 920px) {
+	.specsplice-blueprint-editor .specsplice-blueprint-c4-form {
+		display: grid;
+		grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+		gap: 0 var(--vscode-spacing-size240);
+	}
+
+	.specsplice-blueprint-editor .specsplice-blueprint-c4-identity {
+		grid-column: 1 / -1;
+	}
+
+	.specsplice-blueprint-editor .specsplice-blueprint-c4-summary {
+		align-self: start;
+	}
+}
+
+@container (max-width: 640px) {
+	.specsplice-shell .specsplice-blueprint-editor {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: auto 1fr auto;
+	}
+
+	.specsplice-blueprint-editor .specsplice-blueprint-activities {
+		border-inline-end: 0;
+		border-bottom: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	}
+}
+
+.specsplice-shell .specsplice-navigation {
+	max-height: 25%;
+	overflow: auto;
+	flex-shrink: 0;
+}
+
+.specsplice-shell .specsplice-navigation button {
+	overflow-wrap: anywhere;
+	max-width: 100%;
+}
+
+.specsplice-options {
+	min-width: 0;
+	max-width: 100%;
+}
+
+.specsplice-options > summary {
+	width: fit-content;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-options-content {
+	padding: var(--vscode-spacing-size80);
+}
+
+.specsplice-sidebar .specsplice-options > summary {
+	background: transparent;
+	color: inherit;
+}
+
+.specsplice-shell h1 {
+	line-height: 1.25;
+	font-size: var(--vscode-fontSize-heading1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-shell h2 {
+	line-height: 1.25;
+	font-size: var(--vscode-fontSize-heading2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-shell .specsplice-workspace {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--vscode-spacing-size240);
+}
+
+.specsplice-shell .specsplice-breadcrumbs {
+	min-width: 0;
+	max-width: 100%;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	margin-bottom: var(--vscode-spacing-size120);
+}
+
+.specsplice-shell .specsplice-breadcrumbs button {
+	white-space: normal;
+	box-sizing: border-box;
+	min-width: 0;
+	margin: 0;
+	background: transparent;
+	color: var(--vscode-textLink-foreground);
+	overflow-wrap: anywhere;
+	max-width: 100%;
+}
+
+.specsplice-shell .specsplice-breadcrumbs span {
+	overflow-wrap: anywhere;
+}
+
+.specsplice-shell .specsplice-properties button,
+.specsplice-sidebar button {
+	display: block;
+}
+
+.specsplice-shell .specsplice-properties {
+	background: var(--vscode-sideBar-background);
+	padding: var(--vscode-spacing-size120);
+	overflow-wrap: anywhere;
+}
+
+.specsplice-shell .specsplice-status,
+.specsplice-sidebar .specsplice-status {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-sidebar {
+	box-sizing: border-box;
+	padding: var(--vscode-spacing-size120);
+	overflow: auto;
+	color: var(--vscode-sideBar-foreground);
+	font-size: var(--vscode-fontSize-body1);
+}
+
+.specsplice-sidebar h3,
+.specsplice-shell h3 {
+	font-size: var(--vscode-fontSize-heading3);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-sidebar button {
+	width: 100%;
+	box-sizing: border-box;
+	margin-inline: 0;
+	background: transparent;
+	color: inherit;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-sidebar .specsplice-diagram-group {
+	margin-block: var(--vscode-spacing-size60);
+	border: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	border-radius: var(--vscode-cornerRadius-medium);
+	overflow: hidden;
+}
+
+.specsplice-sidebar .specsplice-navigation-group > summary {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	list-style: none;
+	margin: 0;
+	padding: var(--vscode-spacing-size60);
+	min-height: 32px;
+	background: transparent;
+	font-weight: var(--vscode-fontWeight-semiBold);
+	overflow-wrap: anywhere;
+}
+
+.specsplice-sidebar .specsplice-navigation-group > summary::-webkit-details-marker {
+	display: none;
+}
+
+.specsplice-sidebar .specsplice-navigation-group > summary:hover {
+	background: var(--vscode-list-hoverBackground);
+}
+
+.specsplice-sidebar .specsplice-navigation-group[open] > summary > .specsplice-nav-chevron {
+	transform: rotate(90deg);
+}
+
+.specsplice-sidebar .specsplice-nav-label {
+	flex: 1;
+	min-width: 0;
+}
+
+.specsplice-nav-count {
+	flex-shrink: 0;
+	padding: 0 var(--vscode-spacing-size60);
+	border-radius: var(--vscode-cornerRadius-circle);
+	color: var(--vscode-badge-foreground);
+	background: var(--vscode-badge-background);
+	font-size: var(--vscode-fontSize-body2);
+	font-weight: var(--vscode-fontWeight-regular);
+}
+
+.specsplice-sidebar .specsplice-navigation-group[data-level="feature"] > summary {
+	background: var(--vscode-editor-background);
+}
+
+.specsplice-sidebar .specsplice-navigation-group[data-level="category"] > summary {
+	font-size: var(--vscode-fontSize-label1);
+	font-weight: var(--vscode-fontWeight-regular);
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-sidebar .specsplice-navigation-group[data-kind="structure"] > summary > .codicon:not(.specsplice-nav-chevron) {
+	color: var(--vscode-symbolIcon-classForeground);
+}
+
+.specsplice-sidebar .specsplice-navigation-group[data-kind="activity"] > summary > .codicon:not(.specsplice-nav-chevron) {
+	color: var(--vscode-symbolIcon-methodForeground);
+}
+
+.specsplice-sidebar .specsplice-navigation-group[data-kind="sequence"] > summary > .codicon:not(.specsplice-nav-chevron) {
+	color: var(--vscode-symbolIcon-interfaceForeground);
+}
+
+.specsplice-sidebar .specsplice-navigation-group[data-kind="state"] > summary > .codicon:not(.specsplice-nav-chevron) {
+	color: var(--vscode-symbolIcon-enumeratorForeground);
+}
+
+.specsplice-sidebar .specsplice-navigation-group-content {
+	padding-inline-start: var(--vscode-spacing-size80);
+}
+
+.specsplice-sidebar .specsplice-navigation-group[data-level="system"] > .specsplice-navigation-group-content {
+	padding-inline-start: 0;
+}
+
+.specsplice-sidebar .specsplice-diagram-entry,
+.specsplice-sidebar .specsplice-sidebar-navigation button {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	margin: 0;
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size80);
+	min-height: 32px;
+}
+
+.specsplice-sidebar .codicon {
+	flex-shrink: 0;
+}
+
+.specsplice-sidebar .specsplice-diagram-entry[aria-current="true"] {
+	border-inline-start: 2px solid var(--vscode-focusBorder);
+}
+
+.specsplice-sidebar .specsplice-sidebar-navigation {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--vscode-spacing-size40);
+	margin-bottom: var(--vscode-spacing-size80);
+}
+
+.specsplice-form-dialog,
+.specsplice-blueprint-wizard {
+	color: var(--vscode-editor-foreground);
+	background: var(--vscode-editor-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-large);
+	box-shadow: 0 8px 32px var(--vscode-widget-shadow);
+	width: min(720px, calc(100vw - 32px));
+	max-width: none;
+	max-height: calc(100vh - 32px);
+	padding: 0;
+	font-family: inherit;
+	font-size: var(--vscode-fontSize-body1);
+	box-sizing: border-box;
+}
+
+.specsplice-form-dialog[open],
+.specsplice-blueprint-wizard[open] {
+	display: flex;
+	flex-direction: column;
+}
+
+.specsplice-form-dialog::backdrop,
+.specsplice-blueprint-wizard::backdrop {
+	background: var(--vscode-widget-shadow);
+}
+
+.specsplice-form-dialog > header,
+.specsplice-form-dialog > footer,
+.specsplice-blueprint-wizard > header,
+.specsplice-blueprint-wizard > footer {
+	padding: var(--vscode-spacing-size160) var(--vscode-spacing-size240);
+	flex-shrink: 0;
+}
+
+.specsplice-form-dialog h2,
+.specsplice-blueprint-wizard h2 {
+	margin: 0 0 var(--vscode-spacing-size80);
+	font-size: var(--vscode-fontSize-heading2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-form-dialog h3,
+.specsplice-blueprint-wizard h3 {
+	margin: 0 0 var(--vscode-spacing-size80);
+	font-size: var(--vscode-fontSize-heading3);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-form-dialog > header p,
+.specsplice-form-hint,
+.specsplice-blueprint-wizard > header p,
+.specsplice-blueprint-wizard .specsplice-blueprint-hint,
+.specsplice-blueprint-wizard .specsplice-blueprint-area button > span,
+.specsplice-blueprint-wizard .specsplice-blueprint-choice span > span {
+	margin: 0;
+	color: var(--vscode-descriptionForeground);
+	line-height: 1.5;
+}
+
+.specsplice-blueprint-phases {
+	display: flex;
+	gap: var(--vscode-spacing-size160);
+	margin: 0;
+	padding: var(--vscode-spacing-size120) var(--vscode-spacing-size240);
+	list-style-position: inside;
+	background: var(--vscode-sideBar-background);
+	color: var(--vscode-descriptionForeground);
+	flex-shrink: 0;
+}
+
+.specsplice-blueprint-phases [aria-current="step"] {
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-editor-foreground);
+	text-decoration: underline;
+	text-underline-offset: var(--vscode-spacing-size40);
+}
+
+.specsplice-blueprint-body {
+	padding: var(--vscode-spacing-size240);
+	min-height: 0;
+	overflow: auto;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-blueprint-area h4 {
+	margin: var(--vscode-spacing-size240) 0 var(--vscode-spacing-size80);
+	font-size: var(--vscode-fontSize-body1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-form-dialog button,
+.specsplice-blueprint-wizard button,
+.specsplice-blueprint-choice {
+	font: inherit;
+	text-align: start;
+	color: inherit;
+	background: transparent;
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-small);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+	cursor: pointer;
+}
+
+.specsplice-blueprint-area button {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size40);
+	width: 100%;
+	margin-block-end: var(--vscode-spacing-size80);
+}
+
+.specsplice-blueprint-area[hidden],
+.specsplice-blueprint-area button[hidden] {
+	display: none;
+}
+
+.specsplice-blueprint-wizard strong {
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-form-dialog button:hover:not(:disabled),
+.specsplice-blueprint-wizard button:hover:not(:disabled),
+.specsplice-blueprint-choice:hover {
+	background: var(--vscode-list-hoverBackground);
+}
+
+.specsplice-form-dialog :is(button, input, textarea, select):focus-visible,
+.specsplice-blueprint-wizard button:focus-visible,
+.specsplice-blueprint-wizard :is(input, textarea):focus-visible {
+	outline: 2px solid var(--vscode-focusBorder);
+	outline-offset: 2px;
+}
+
+.specsplice-form-dialog > footer,
+.specsplice-blueprint-wizard > footer {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size80);
+	border-block-start: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+}
+
+.specsplice-blueprint-cancel {
+	margin-inline-start: auto;
+}
+
+.specsplice-form-dialog button.primary,
+.specsplice-blueprint-wizard button.primary {
+	background: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
+}
+
+.specsplice-form-dialog button.primary:hover:not(:disabled),
+.specsplice-blueprint-wizard button.primary:hover:not(:disabled) {
+	background: var(--vscode-button-hoverBackground);
+}
+
+.specsplice-form-dialog button:disabled,
+.specsplice-blueprint-wizard button:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.specsplice-blueprint-wizard form {
+	margin-block-start: var(--vscode-spacing-size200);
+}
+
+.specsplice-blueprint-choices {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size80);
+	border: 0;
+	padding: 0;
+	margin: 0;
+	min-width: 0;
+}
+
+.specsplice-blueprint-choices legend {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+}
+
+.specsplice-blueprint-choice {
+	display: flex;
+	align-items: start;
+	gap: var(--vscode-spacing-size80);
+}
+
+.specsplice-blueprint-choice[hidden] {
+	display: none;
+}
+
+.specsplice-blueprint-choice:has(input:checked) {
+	border-color: var(--vscode-focusBorder);
+	background: var(--vscode-list-inactiveSelectionBackground);
+}
+
+.specsplice-blueprint-choice input {
+	accent-color: var(--vscode-focusBorder);
+	flex-shrink: 0;
+	margin: var(--vscode-spacing-size40) 0 0;
+}
+
+.specsplice-blueprint-choice span > span {
+	display: block;
+}
+
+.specsplice-blueprint-field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size80);
+}
+
+.specsplice-form-dialog :is(input[type="text"], textarea, select),
+.specsplice-blueprint-wizard textarea,
+.specsplice-blueprint-wizard input[type="text"],
+.specsplice-blueprint-wizard input[type="password"],
+.specsplice-blueprint-wizard input[type="search"] {
+	box-sizing: border-box;
+	width: 100%;
+	min-width: 0;
+	font: inherit;
+	padding: var(--vscode-spacing-size80);
+	color: var(--vscode-input-foreground);
+	background: var(--vscode-input-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-input-border, transparent);
+	border-radius: var(--vscode-cornerRadius-small);
+}
+
+.specsplice-blueprint-wizard input[type="search"] {
+	margin-block-end: var(--vscode-spacing-size120);
+}
+
+.specsplice-blueprint-validation {
+	color: var(--vscode-errorForeground);
+}
+
+.specsplice-form-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size160);
+	padding: var(--vscode-spacing-size240);
+	margin: 0;
+	min-height: 0;
+	overflow: auto;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-form-dialog > footer {
+	justify-content: flex-end;
+}
+
+.specsplice-form-field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size60);
+	min-width: 0;
+}
+
+.specsplice-form-dialog textarea,
+.specsplice-blueprint-wizard textarea {
+	resize: vertical;
+	min-height: 6em;
+}
+
+.specsplice-form-checkbox {
+	flex-direction: row;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+}
+
+.specsplice-form-checkbox input {
+	accent-color: var(--vscode-focusBorder);
+}
+
+.specsplice-form-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+	gap: var(--vscode-spacing-size120) var(--vscode-spacing-size160);
+}
+
+.specsplice-form-member-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size160);
+	margin-block: var(--vscode-spacing-size120);
+}
+
+.specsplice-form-member {
+	margin: 0;
+	min-width: 0;
+	padding: var(--vscode-spacing-size160);
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-medium);
+}
+
+.specsplice-form-group {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size160);
+	margin: 0;
+	min-width: 0;
+	padding: var(--vscode-spacing-size120);
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-medium);
+}
+
+.specsplice-form-member legend {
+	padding-inline: var(--vscode-spacing-size40);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-form-group legend {
+	padding-inline: var(--vscode-spacing-size40);
+}
+
+.specsplice-form-member > button {
+	margin-block-start: var(--vscode-spacing-size120);
+}
+
+.specsplice-form-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size80);
+}
+
+.specsplice-form-validation,
+.specsplice-form-field-error {
+	color: var(--vscode-errorForeground);
+}
+
+.specsplice-form-validation {
+	margin: 0;
+	padding: 0 var(--vscode-spacing-size240) var(--vscode-spacing-size120);
+}
+
+.specsplice-form-validation:empty,
+.specsplice-form-field-error:empty,
+.specsplice-form-dialog [hidden] {
+	display: none;
+}
+
+/* Error explanations stay in context, with one leading title and a quieter disclosure. */
+.specsplice-error-notice {
+	min-width: 0;
+	margin-block: var(--vscode-spacing-size120);
+	padding: var(--vscode-spacing-size120) var(--vscode-spacing-size160);
+	border: var(--vscode-strokeThickness) solid var(--vscode-inputValidation-errorBorder);
+	border-radius: var(--vscode-cornerRadius-medium);
+	background: var(--vscode-inputValidation-errorBackground);
+	color: var(--vscode-editor-foreground);
+	font-size: var(--vscode-fontSize-body1);
+}
+
+.specsplice-error-notice > h3 {
+	margin: 0 0 var(--vscode-spacing-size120);
+	color: var(--vscode-errorForeground);
+	font-size: var(--vscode-fontSize-heading3);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-error-notice dl {
+	margin: 0;
+}
+
+.specsplice-error-notice dt {
+	margin-block-start: var(--vscode-spacing-size80);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-error-notice dd {
+	margin: var(--vscode-spacing-size40) 0 var(--vscode-spacing-size120);
+	white-space: pre-line;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-error-notice pre {
+	max-height: 12em;
+	margin-block: var(--vscode-spacing-size80);
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-error-summary {
+	max-height: 35vh;
+	padding-inline: var(--vscode-spacing-size160);
+	overflow: auto;
+}
+
+.specsplice-shell.specsplice-canvas-mode:has(> .specsplice-error-summary) {
+	grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.specsplice-form-field [aria-invalid="true"] {
+	border-color: var(--vscode-inputValidation-errorBorder);
+}
+
+.specsplice-blueprint-summary {
+	margin-block-end: 0;
+}
+
+.specsplice-blueprint-summary > div {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: var(--vscode-spacing-size40) var(--vscode-spacing-size120);
+	padding-block: var(--vscode-spacing-size120);
+}
+
+.specsplice-blueprint-summary dt {
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-blueprint-summary dd {
+	grid-column: 1;
+	margin: 0;
+	white-space: pre-wrap;
+}
+
+.specsplice-blueprint-summary button {
+	grid-column: 2;
+	grid-row: 1 / span 2;
+	align-self: center;
+}
+
+.specsplice-sidebar .specsplice-feature-options > summary {
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size80);
+	margin-block: var(--vscode-spacing-size20);
+	font-size: var(--vscode-fontSize-body2);
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-sidebar button:disabled {
+	color: var(--vscode-disabledForeground);
+	cursor: default;
+}
+
+.specsplice-project-shortcuts {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size40);
+	margin-block: var(--vscode-spacing-size80) var(--vscode-spacing-size160);
+}
+
+.specsplice-sidebar .specsplice-project-shortcuts > button {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	margin: 0;
+	background: transparent;
+	color: inherit;
+}
+
+.specsplice-sidebar .specsplice-project-shortcuts > button:hover:not(:disabled) {
+	background: var(--vscode-toolbar-hoverBackground);
+}
+
+.specsplice-sidebar .specsplice-project-shortcuts > button:disabled {
+	color: var(--vscode-disabledForeground);
+	cursor: default;
+}
+
+.specsplice-project-shortcuts .codicon {
+	flex-shrink: 0;
+}
+
+.specsplice-project-shortcuts .specsplice-shortcut-hint {
+	margin: 0;
+}
+
+.specsplice-sidebar p,
+.specsplice-shell .specsplice-tools p {
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-body2);
+}
+
+.specsplice-shell .specsplice-tools {
+	border-top: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	border-bottom: none;
+	align-items: center;
+}
+
+.specsplice-shell .specsplice-tools button {
+	margin: 0;
+}
+
+.specsplice-shell .specsplice-visual {
+	min-width: 0;
+}
+
+.specsplice-shell .specsplice-canvas-scroll {
+	overflow: auto;
+	max-height: 60vh;
+	border: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	border-radius: var(--vscode-cornerRadius-medium);
+}
+
+.specsplice-shell .specsplice-canvas {
+	position: relative;
+}
+
+.specsplice-shell .specsplice-canvas-content {
+	position: relative;
+}
+
+.specsplice-shell .specsplice-editing {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--vscode-spacing-size40);
+	margin-block: var(--vscode-spacing-size120);
+}
+
+.specsplice-shell .specsplice-editing button,
+.specsplice-shell .specsplice-editing summary {
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size80);
+	margin: 0;
+}
+
+.specsplice-shell .specsplice-editing p {
+	margin: var(--vscode-spacing-size40);
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-editing-history {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size40);
+}
+
+.specsplice-shell .specsplice-canvas svg {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+
+.specsplice-shell .specsplice-canvas path {
+	stroke: var(--vscode-editor-foreground);
+	stroke-width: var(--vscode-strokeThickness);
+	fill: none;
+}
+
+.specsplice-shell .specsplice-connection-label {
+	fill: var(--vscode-editor-foreground);
+	font-size: var(--vscode-fontSize-body2);
+}
+
+.specsplice-shell .specsplice-connection-background {
+	fill: var(--vscode-editor-background);
+}
+
+.specsplice-shell .specsplice-canvas .specsplice-connection-leader {
+	stroke: var(--vscode-descriptionForeground);
+	stroke-dasharray: 4 4;
+	pointer-events: none;
+}
+
+.specsplice-shell .specsplice-connection {
+	pointer-events: stroke;
+	cursor: pointer;
+}
+
+.specsplice-shell .specsplice-canvas path.specsplice-connection-hit {
+	stroke: transparent;
+	stroke-width: 16;
+	fill: none;
+	pointer-events: stroke;
+}
+
+.specsplice-shell .specsplice-connection-label {
+	pointer-events: all;
+	cursor: pointer;
+}
+
+.specsplice-shell .specsplice-connection.selected > path:not(.specsplice-connection-hit),
+.specsplice-shell .specsplice-connection:hover > path:not(.specsplice-connection-hit),
+.specsplice-shell .specsplice-connection:focus-visible > path:not(.specsplice-connection-hit) {
+	stroke: var(--vscode-focusBorder);
+	stroke-width: 2;
+}
+
+.specsplice-shell .specsplice-properties > .specsplice-options[open] ~ .specsplice-element-properties {
+	display: none;
+}
+
+.specsplice-shell .specsplice-properties > .specsplice-options > summary {
+	font-weight: var(--vscode-fontWeight-semiBold);
+	padding: var(--vscode-spacing-size120);
+}
+
+.specsplice-shell .specsplice-unavailable-reason,
+.specsplice-shell .specsplice-sync-status {
+	display: block;
+	font-size: var(--vscode-fontSize-body2);
+	color: var(--vscode-descriptionForeground);
+	max-width: 44ch;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-shell .specsplice-primary-action,
+.specsplice-shell .specsplice-sync-project {
+	color: var(--vscode-button-foreground);
+	background: var(--vscode-button-background);
+}
+
+.specsplice-shell .specsplice-primary-action:hover,
+.specsplice-shell .specsplice-sync-project:hover {
+	background: var(--vscode-button-hoverBackground);
+}
+
+.specsplice-shell .specsplice-navigation {
+	align-items: center;
+}
+
+.specsplice-shell .specsplice-editing .codicon {
+	font-size: var(--vscode-codiconFontSize);
+}
+
+.specsplice-shell .specsplice-options[open] > .specsplice-options-content {
+	background: var(--vscode-sideBar-background);
+	border-radius: var(--vscode-cornerRadius-medium);
+	max-height: 65vh;
+	overflow-y: auto;
+}
+
+.specsplice-kind-badge {
+	font-size: var(--vscode-fontSize-body2);
+	color: var(--vscode-descriptionForeground);
+	font-weight: var(--vscode-fontWeight-regular);
+}
+
+.specsplice-system-atlas {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-system-atlas h2,
+.specsplice-system-atlas h3 {
+	font-size: var(--vscode-fontSize-heading3);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	margin: 0;
+}
+
+.specsplice-system-atlas p {
+	margin: 0;
+}
+
+.specsplice-atlas-counts,
+.specsplice-atlas-muted,
+.specsplice-atlas-node small,
+.specsplice-atlas-diagram small,
+.specsplice-atlas-filters small,
+.specsplice-atlas-context p,
+.specsplice-atlas-relation small {
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-body2);
+}
+
+.specsplice-atlas-counts {
+	margin-block: var(--vscode-spacing-size120) !important;
+}
+
+.specsplice-shell .specsplice-system-atlas button {
+	max-width: 100%;
+	min-width: 0;
+	margin: 0;
+	color: var(--vscode-editor-foreground);
+	background: transparent;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-shell .specsplice-system-atlas button:hover {
+	background: var(--vscode-list-hoverBackground);
+}
+
+.specsplice-shell .specsplice-system-atlas button:disabled {
+	color: var(--vscode-disabledForeground);
+	background: transparent;
+}
+
+.specsplice-shell .specsplice-system-atlas button .codicon {
+	font-size: var(--vscode-codiconFontSize);
+	flex: 0 0 var(--vscode-codiconFontSize);
+}
+
+.specsplice-atlas-search {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+	margin-block: var(--vscode-spacing-size160);
+	border: var(--vscode-strokeThickness) solid var(--vscode-input-border, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-small);
+	color: var(--vscode-input-foreground);
+	background: var(--vscode-input-background);
+}
+
+.specsplice-atlas-search label {
+	position: absolute;
+	clip-path: inset(50%);
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+}
+
+.specsplice-atlas-search input {
+	flex: 1;
+	min-width: 0;
+	padding: var(--vscode-spacing-size40);
+	border: 0;
+	font: inherit;
+	color: inherit;
+	background: transparent;
+}
+
+.specsplice-atlas-search input:focus-visible {
+	outline: var(--vscode-strokeThickness) solid var(--vscode-focusBorder);
+}
+
+.specsplice-atlas-breadcrumbs,
+.specsplice-atlas-filters,
+.specsplice-atlas-scope,
+.specsplice-atlas-pager,
+.specsplice-atlas-legend,
+.specsplice-atlas-column > header {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size80);
+}
+
+.specsplice-atlas-breadcrumbs {
+	margin-block: var(--vscode-spacing-size80);
+}
+
+.specsplice-shell .specsplice-atlas-breadcrumbs button {
+	color: var(--vscode-textLink-foreground);
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size80);
+}
+
+.specsplice-shell .specsplice-atlas-breadcrumbs button[aria-current="page"] {
+	color: var(--vscode-editor-foreground);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-atlas-filters {
+	margin-block: var(--vscode-spacing-size120);
+}
+
+.specsplice-shell .specsplice-atlas-filters button {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	border-color: var(--vscode-contrastBorder, var(--vscode-panel-border));
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size80);
+}
+
+.specsplice-atlas-filters button > span {
+	min-width: 0;
+}
+
+.specsplice-atlas-scope {
+	justify-content: space-between;
+	padding-block: var(--vscode-spacing-size120);
+	border-block: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+}
+
+.specsplice-atlas-scope > span,
+.specsplice-atlas-pager,
+.specsplice-atlas-legend,
+.specsplice-atlas-column > header > span,
+.specsplice-atlas-empty {
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-body2);
+}
+
+.specsplice-atlas-canvas {
+	display: grid;
+	grid-template-columns: minmax(140px, .7fr) minmax(220px, 1.8fr) minmax(160px, .8fr);
+	align-items: start;
+	gap: var(--vscode-spacing-size400);
+	padding-block: var(--vscode-spacing-size200);
+	position: relative;
+}
+
+.specsplice-atlas-column {
+	min-width: 0;
+	position: relative;
+	z-index: 1;
+}
+
+.specsplice-atlas-column > header {
+	justify-content: space-between;
+	margin-bottom: var(--vscode-spacing-size120);
+}
+
+.specsplice-atlas-node-list {
+	display: grid;
+	gap: var(--vscode-spacing-size80);
+}
+
+.specsplice-atlas-node {
+	display: flex;
+	align-items: stretch;
+	min-width: 0;
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-small);
+	background: var(--vscode-editor-background);
+}
+
+.specsplice-atlas-node.is-filtered {
+	border-color: var(--vscode-focusBorder);
+	background: var(--vscode-list-inactiveSelectionBackground);
+}
+
+.specsplice-shell .specsplice-atlas-node button.specsplice-atlas-filter {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size120);
+	flex: 1;
+	color: var(--vscode-editor-foreground);
+	background: transparent;
+	border-color: transparent;
+}
+
+.specsplice-shell .specsplice-atlas-node button.specsplice-atlas-filter:hover {
+	background: var(--vscode-list-hoverBackground);
+}
+
+.specsplice-atlas-filter > .codicon {
+	color: var(--vscode-descriptionForeground);
+	margin-top: var(--vscode-spacing-size20);
+}
+
+.specsplice-atlas-node[data-kind="area"] .specsplice-atlas-filter > .codicon,
+.specsplice-atlas-node[data-kind="feature"] .specsplice-atlas-filter > .codicon {
+	color: var(--vscode-symbolIcon-eventForeground);
+}
+
+.specsplice-atlas-shared .specsplice-atlas-filter > .codicon {
+	color: var(--vscode-symbolIcon-variableForeground);
+}
+
+.specsplice-atlas-node-copy {
+	min-width: 0;
+}
+
+.specsplice-atlas-node-copy strong,
+.specsplice-atlas-node-copy small,
+.specsplice-atlas-diagram strong,
+.specsplice-atlas-diagram small {
+	display: block;
+}
+
+.specsplice-atlas-node-copy small,
+.specsplice-atlas-diagram small {
+	margin-top: var(--vscode-spacing-size40);
+}
+
+.specsplice-shell .specsplice-atlas-node button.specsplice-atlas-open {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 var(--vscode-spacing-size320);
+	padding: var(--vscode-spacing-size40);
+	margin: var(--vscode-spacing-size40);
+	border-color: transparent;
+	border-inline-start-color: var(--vscode-panel-border);
+	border-radius: 0;
+	color: var(--vscode-textLink-foreground);
+}
+
+.specsplice-atlas-pager {
+	margin-top: var(--vscode-spacing-size120);
+	font-variant-numeric: tabular-nums;
+}
+
+.specsplice-atlas-pager > span {
+	margin-inline-end: auto;
+}
+
+.specsplice-shell .specsplice-atlas-pager button {
+	display: flex;
+	align-items: center;
+	padding: var(--vscode-spacing-size40);
+	border-color: var(--vscode-contrastBorder, var(--vscode-panel-border));
+}
+
+.specsplice-atlas-lines {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+	color: var(--vscode-editorInfo-foreground);
+}
+
+.specsplice-atlas-lines path {
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1;
+}
+
+.specsplice-atlas-lines path[data-contextual="true"] {
+	stroke-dasharray: 4 4;
+}
+
+.specsplice-atlas-legend {
+	justify-content: space-between;
+	padding-block: var(--vscode-spacing-size120) var(--vscode-spacing-size160);
+}
+
+.specsplice-atlas-context {
+	padding: var(--vscode-spacing-size160);
+	background: var(--vscode-sideBar-background);
+	border-top: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	border-radius: var(--vscode-cornerRadius-medium);
+}
+
+.specsplice-atlas-context p {
+	margin-block: var(--vscode-spacing-size80);
+}
+
+.specsplice-atlas-diagrams,
+.specsplice-atlas-results {
+	margin-block: var(--vscode-spacing-size160);
+}
+
+.specsplice-atlas-diagrams h2,
+.specsplice-atlas-results h2 {
+	margin-bottom: var(--vscode-spacing-size120);
+}
+
+.specsplice-atlas-results .specsplice-atlas-node {
+	margin-block: var(--vscode-spacing-size80);
+}
+
+.specsplice-shell .specsplice-atlas-diagram {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size120);
+	width: 100%;
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	padding: var(--vscode-spacing-size120) var(--vscode-spacing-size80);
+}
+
+.specsplice-atlas-relation {
+	padding: var(--vscode-spacing-size120);
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+}
+
+.specsplice-atlas-relation > small {
+	display: block;
+	margin-block: var(--vscode-spacing-size40);
+}
+
+.specsplice-atlas-empty {
+	padding-block: var(--vscode-spacing-size200);
+}
+
+.specsplice-atlas-status {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	clip-path: inset(50%);
+	overflow: hidden;
+}
+
+@container (max-width: 760px) {
+	.specsplice-atlas-canvas {
+		display: flex;
+		flex-direction: column;
+		gap: var(--vscode-spacing-size200);
+	}
+
+	.specsplice-atlas-column {
+		width: 100%;
+	}
+
+	.specsplice-atlas-center {
+		order: -1;
+	}
+
+	.specsplice-atlas-lines {
+		display: none;
+	}
+}
+
+@media (pointer: coarse) {
+	.specsplice-shell .specsplice-system-atlas button {
+		min-height: 44px;
+	}
+
+	.specsplice-shell .specsplice-atlas-node button.specsplice-atlas-open {
+		flex-basis: 44px;
+	}
+}
+
+.specsplice-shell .specsplice-node {
+	position: absolute;
+	box-sizing: border-box;
+	margin: 0;
+	border-color: var(--vscode-panel-border);
+	border-radius: var(--vscode-cornerRadius-medium);
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-shell .specsplice-node[data-kind]::before {
+	content: attr(data-kind);
+	display: block;
+	font-size: var(--vscode-fontSize-body2);
+	color: var(--vscode-descriptionForeground);
+	margin-bottom: var(--vscode-spacing-size80);
+}
+
+.specsplice-shell .specsplice-node.specsplice-related-node {
+	border-color: var(--vscode-focusBorder);
+	border-width: 2px;
+}
+
+.specsplice-shell .specsplice-node[aria-pressed="true"]::before {
+	color: var(--vscode-list-activeSelectionForeground);
+}
+
+.specsplice-shell .specsplice-sequence-participant {
+	min-height: 88px;
+}
+
+.specsplice-shell .specsplice-sequence-message {
+	position: absolute;
+	box-sizing: border-box;
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	background: var(--vscode-editor-background);
+	color: var(--vscode-editor-foreground);
+	text-align: center;
+}
+
+.specsplice-shell .specsplice-canvas .specsplice-sequence-lifeline {
+	stroke: var(--vscode-descriptionForeground);
+	stroke-dasharray: 4 4;
+}
+
+.specsplice-shell .specsplice-canvas .specsplice-sequence-operand-separator {
+	stroke: var(--vscode-descriptionForeground);
+	stroke-dasharray: 6 4;
+}
+
+.specsplice-shell .specsplice-sequence-frame-label,
+.specsplice-shell .specsplice-sequence-operand {
+	text-align: start;
+}
+
+.specsplice-shell .specsplice-sequence-frame-label {
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-shell .specsplice-sequence-message:hover {
+	background: var(--vscode-list-hoverBackground);
+}
+
+.specsplice-shell.specsplice-narrow .specsplice-workspace {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.specsplice-state-summary {
+	margin-block: var(--vscode-spacing-size160);
+	overflow-wrap: anywhere;
+}
+
+.specsplice-transition-table-wrap {
+	overflow-x: auto;
+}
+
+.specsplice-transition-table {
+	width: 100%;
+	border-collapse: collapse;
+	text-align: left;
+}
+
+.specsplice-transition-table th,
+.specsplice-transition-table td {
+	padding: var(--vscode-spacing-size80);
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+}
+
+.specsplice-recorded-evidence {
+	margin-block: var(--vscode-spacing-size160);
+	overflow-wrap: anywhere;
+}
+
+.specsplice-impact-page {
+	width: min(100%, 1040px);
+	margin-inline: auto;
+	padding-block: var(--vscode-spacing-size160) var(--vscode-spacing-size320);
+	overflow-wrap: anywhere;
+}
+
+.specsplice-impact-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size160);
+	margin-block-end: var(--vscode-spacing-size240);
+}
+
+.specsplice-impact-introduction {
+	flex: 1 1 320px;
+	min-width: 0;
+}
+
+.specsplice-impact-introduction h1 {
+	margin: 0;
+}
+
+.specsplice-impact-introduction p {
+	max-width: 64ch;
+	margin-block: var(--vscode-spacing-size80) 0;
+}
+
+.specsplice-impact-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	min-width: 0;
+}
+
+.specsplice-shell .specsplice-impact-actions .specsplice-editing {
+	margin: 0;
+	min-width: 0;
+}
+
+.specsplice-shell .specsplice-impact-actions button {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	max-width: 100%;
+	min-height: var(--vscode-spacing-size320);
+	margin: 0;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-impact {
+	display: grid;
+	grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+	align-items: start;
+	gap: var(--vscode-spacing-size160);
+}
+
+.specsplice-impact-column {
+	display: grid;
+	min-width: 0;
+	gap: var(--vscode-spacing-size160);
+}
+
+.specsplice-impact-group,
+.specsplice-impact-disclosure {
+	min-width: 0;
+	padding: var(--vscode-spacing-size120);
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-medium);
+}
+
+.specsplice-shell .specsplice-impact-group > h2 {
+	padding-inline: var(--vscode-spacing-size80);
+	margin: var(--vscode-spacing-size40) 0 var(--vscode-spacing-size80);
+	font-size: var(--vscode-fontSize-heading3);
+}
+
+.specsplice-impact-entry + .specsplice-impact-entry {
+	border-block-start: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+}
+
+.specsplice-impact-note,
+.specsplice-impact-relationship > p {
+	margin: 0;
+	color: var(--vscode-descriptionForeground);
+	line-height: 1.5;
+}
+
+.specsplice-impact-note {
+	padding: var(--vscode-spacing-size80);
+}
+
+.specsplice-impact-relationship {
+	display: grid;
+	gap: var(--vscode-spacing-size60);
+	padding: var(--vscode-spacing-size120) var(--vscode-spacing-size80);
+}
+
+.specsplice-impact-relationship > h3 {
+	margin: 0;
+	font-size: var(--vscode-fontSize-body1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-shell .specsplice-impact-page .specsplice-menu-disclosure > summary:hover {
+	background: var(--vscode-list-hoverBackground);
+}
+
+.specsplice-impact .specsplice-recorded-evidence {
+	margin: 0 var(--vscode-spacing-size80) var(--vscode-spacing-size80);
+}
+
+.specsplice-impact .specsplice-recorded-evidence > p {
+	margin: 0 0 var(--vscode-spacing-size60);
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-body2);
+}
+
+.specsplice-impact-properties {
+	margin-block-start: var(--vscode-spacing-size160);
+}
+
+@container (max-width: 760px) {
+	.specsplice-impact {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+.specsplice-shell .specsplice-workspace.has-inspector {
+	grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
+}
+
+.specsplice-shell .specsplice-workflow {
+	padding: var(--vscode-spacing-size120);
+	margin-bottom: var(--vscode-spacing-size160);
+	border-inline-start: var(--vscode-strokeThickness) solid var(--vscode-focusBorder);
+	background: var(--vscode-sideBar-background);
+}
+
+.specsplice-shell .specsplice-workflow p {
+	margin-top: 0;
+}
+
+.specsplice-shell .specsplice-tools {
+	align-items: center;
+	justify-content: space-between;
+	border-top: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	border-bottom: 0;
+}
+
+.specsplice-shell .specsplice-tools > .specsplice-sync-status {
+	color: var(--vscode-descriptionForeground);
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-shell .specsplice-tools > .specsplice-options {
+	max-height: 40vh;
+	overflow: auto;
+}
+
+.specsplice-shell h1 {
+	margin-block: var(--vscode-spacing-size80) var(--vscode-spacing-size160);
+}
+
+.specsplice-shell .specsplice-navigation button,
+.specsplice-shell .specsplice-editing button,
+.specsplice-shell .specsplice-tools > .specsplice-options > summary {
+	margin-bottom: 0;
+}
+
+.specsplice-shell.specsplice-narrow .specsplice-workspace.has-inspector {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.specsplice-shell .specsplice-workflow progress {
+	width: 100%;
+	height: var(--vscode-spacing-size80);
+	accent-color: var(--vscode-progressBar-background);
+}
+
+/* The diagram is the surface; controls float above it and never resize the world. */
+.specsplice-shell.specsplice-canvas-mode {
+	position: relative;
+	overflow: hidden;
+}
+
+.specsplice-shell.specsplice-canvas-mode > .specsplice-content {
+	position: absolute;
+	inset: 0;
+	padding: 0;
+	overflow: clip;
+}
+
+.specsplice-canvas-mode .specsplice-workspace,
+.specsplice-canvas-mode .specsplice-visual,
+.specsplice-canvas-mode .specsplice-canvas-scroll {
+	position: absolute;
+	inset: 0;
+	display: block;
+	max-height: none;
+	border: 0;
+	border-radius: 0;
+}
+
+.specsplice-canvas-mode .specsplice-canvas-scroll {
+	overflow: clip;
+	touch-action: none;
+	cursor: grab;
+	background-image: radial-gradient(color-mix(in srgb, var(--vscode-editorIndentGuide-background1) 55%, transparent) 1px, transparent 1px);
+}
+
+.specsplice-canvas-mode .specsplice-canvas-scroll.is-panning {
+	cursor: grabbing;
+}
+
+.specsplice-canvas-mode .specsplice-canvas-scroll.is-connecting:not(.is-panning) {
+	cursor: crosshair;
+}
+
+.specsplice-shell .specsplice-relation-preview-layer {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	z-index: 1;
+	pointer-events: none;
+}
+
+.specsplice-shell .specsplice-relation-preview-layer path {
+	fill: none;
+	stroke: var(--vscode-focusBorder);
+	stroke-width: 2px;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.specsplice-shell .specsplice-relation-preview {
+	stroke-dasharray: 6 4;
+}
+
+.specsplice-canvas-mode .specsplice-canvas,
+.specsplice-canvas-mode .specsplice-canvas-content {
+	position: absolute;
+	top: 0;
+	left: 0;
+	overflow: visible;
+}
+
+.specsplice-canvas-mode .specsplice-canvas svg {
+	overflow: visible;
+}
+
+.specsplice-floating-menu,
+.specsplice-floating-zoom,
+.specsplice-canvas-mode aside.specsplice-properties {
+	position: absolute;
+	z-index: 5;
+	background: var(--vscode-editorWidget-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-large);
+	box-shadow: 0 4px 16px var(--vscode-widget-shadow);
+	padding: var(--vscode-spacing-size80);
+}
+
+.specsplice-floating-menu,
+.specsplice-floating-zoom {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	max-width: calc(100% - 24px);
+}
+
+.specsplice-floating-menu {
+	flex-wrap: wrap;
+	top: 0;
+	left: 0;
+	right: 0;
+	max-width: none;
+	background: var(--vscode-editor-background);
+	border: 0;
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	border-radius: 0;
+	box-shadow: none;
+	padding: var(--vscode-spacing-size120) var(--vscode-spacing-size160);
+}
+
+.specsplice-floating-menu button,
+.specsplice-floating-menu summary,
+.specsplice-floating-zoom button {
+	white-space: nowrap;
+	margin: 0;
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size80);
+}
+
+.specsplice-floating-menu > .specsplice-options {
+	position: static;
+}
+
+.specsplice-shell .specsplice-floating-menu > .specsplice-options > .specsplice-options-content {
+	position: absolute;
+	background: var(--vscode-editorWidget-background);
+	top: calc(100% + 8px);
+	left: 0;
+	box-sizing: border-box;
+	width: min(386px, calc(100% - 24px));
+	max-height: min(560px, var(--specsplice-canvas-menu-max-height, 65vh));
+	overflow: auto;
+	padding: var(--vscode-spacing-size120);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-large);
+	box-shadow: 0 4px 16px var(--vscode-widget-shadow);
+}
+
+.specsplice-floating-menu .specsplice-navigation,
+.specsplice-floating-menu .specsplice-editing,
+.specsplice-floating-menu .specsplice-tools {
+	border: 0;
+	padding: var(--vscode-spacing-size40);
+	gap: var(--vscode-spacing-size80);
+}
+
+.specsplice-floating-menu .specsplice-tools {
+	display: block;
+}
+
+.specsplice-canvas-title {
+	max-width: 180px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-floating-zoom {
+	left: var(--vscode-spacing-size120);
+	bottom: var(--vscode-spacing-size120);
+}
+
+.specsplice-zoom-readout {
+	min-width: 4em;
+	text-align: center;
+	font-size: var(--vscode-fontSize-body2);
+}
+
+.specsplice-canvas-mode aside.specsplice-properties {
+	top: var(--vscode-spacing-size120);
+	right: var(--vscode-spacing-size120);
+	width: min(280px, calc(100% - 24px));
+	max-height: min(58%, 440px);
+	box-sizing: border-box;
+	overflow: auto;
+}
+
+.specsplice-canvas-mode aside.specsplice-properties > button:first-child {
+	float: right;
+}
+
+.specsplice-canvas-mode aside.specsplice-properties h2 {
+	font-size: var(--vscode-fontSize-body2);
+	font-weight: var(--vscode-fontWeight-regular);
+	color: var(--vscode-descriptionForeground);
+	margin-top: 0;
+}
+
+.specsplice-canvas-mode aside.specsplice-properties h3 {
+	font-size: var(--vscode-fontSize-heading3);
+	margin-block: var(--vscode-spacing-size80);
+}
+
+.specsplice-canvas-mode .specsplice-canvas-help {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+}
+
+.specsplice-canvas-mode .specsplice-canvas-help.is-pending {
+	left: var(--vscode-spacing-size120);
+	bottom: 68px;
+	width: auto;
+	height: auto;
+	clip-path: none;
+	background: var(--vscode-editorWidget-background);
+	padding: var(--vscode-spacing-size80);
+	z-index: 4;
+}
+
+.specsplice-canvas-mode .specsplice-edge-caption {
+	opacity: 0;
+	pointer-events: none;
+}
+
+.specsplice-canvas-mode .specsplice-edge-caption.is-visible,
+.specsplice-canvas-mode .specsplice-edge-caption.is-hovered {
+	opacity: 1;
+	pointer-events: auto;
+}
+
+.specsplice-canvas-mode .specsplice-connection {
+	opacity: 0.42;
+}
+
+.specsplice-canvas-mode .is-focusing .specsplice-connection {
+	opacity: 0.12;
+}
+
+.specsplice-canvas-mode .specsplice-connection.is-related,
+.specsplice-canvas-mode .specsplice-connection:hover,
+.specsplice-canvas-mode .specsplice-connection:focus-visible {
+	opacity: 1;
+}
+
+.specsplice-canvas-mode.specsplice-narrow .specsplice-canvas-title {
+	max-width: 100px;
+}
+
+.specsplice-canvas-mode.specsplice-narrow .specsplice-floating-menu:has(> .specsplice-breadcrumbs) > .specsplice-canvas-title {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	padding: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
+}
+
+.specsplice-canvas-mode.specsplice-narrow .specsplice-floating-menu > .specsplice-breadcrumbs {
+	flex-basis: auto;
+	flex-wrap: nowrap;
+	margin-bottom: 0;
+	overflow-x: auto;
+	white-space: nowrap;
+	scrollbar-width: thin;
+}
+
+.specsplice-canvas-mode.specsplice-compact .specsplice-floating-menu > .specsplice-breadcrumbs {
+	flex-basis: 100%;
+}
+
+.specsplice-canvas-mode.specsplice-narrow .specsplice-floating-menu > .specsplice-breadcrumbs > * {
+	flex: 0 0 auto;
+	max-width: none;
+	white-space: nowrap;
+}
+
+.specsplice-canvas-mode.specsplice-narrow aside.specsplice-properties {
+	top: 72px;
+	max-height: 45%;
+}
+
+.specsplice-floating-menu .specsplice-canvas-title {
+	font-size: var(--vscode-fontSize-body1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	margin: 0 var(--vscode-spacing-size80);
+}
+
+.specsplice-canvas-mode > .specsplice-content > .specsplice-status {
+	position: absolute;
+	z-index: 6;
+	right: var(--vscode-spacing-size120);
+	bottom: var(--vscode-spacing-size120);
+	max-width: min(400px, calc(100% - 24px));
+	max-height: 25%;
+	overflow: auto;
+	padding: var(--vscode-spacing-size80);
+	background: var(--vscode-editorWidget-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-inputValidation-errorBorder);
+	border-radius: var(--vscode-cornerRadius-medium);
+}
+
+/* Notation changes the semantic silhouette; floating actions and canvas stay shared. */
+.specsplice-shell .specsplice-node-member {
+	display: block;
+	text-align: left;
+	font-family: var(--monaco-monospace-font);
+	font-size: var(--vscode-fontSize-body2);
+	line-height: 22px;
+	border-top: 1px solid var(--vscode-panel-border);
+}
+
+.specsplice-shell .specsplice-node.has-c4-drilldown {
+	padding-inline-end: 40px;
+}
+
+.specsplice-shell button.specsplice-c4-drilldown {
+	position: absolute;
+	z-index: 3;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border-color: transparent;
+	border-radius: var(--vscode-cornerRadius-small);
+	background: var(--vscode-editor-background);
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-shell button.specsplice-c4-drilldown:is(:hover, :focus-visible) {
+	color: var(--vscode-editor-foreground);
+	background: var(--vscode-toolbar-hoverBackground);
+	border-color: var(--vscode-focusBorder);
+}
+
+.specsplice-shell .specsplice-c4-empty {
+	inset: auto 0 80px;
+	max-width: min(420px, 70%);
+	margin-inline: auto;
+	text-align: center;
+	pointer-events: none;
+}
+.specsplice-shell .specsplice-node[data-notation-kind="useCase"] {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--vscode-spacing-size80);
+	border-radius: 40% / 50%;
+	padding: 0;
+	text-align: center;
+	line-height: 20px;
+}
+.specsplice-shell .specsplice-node[data-notation-kind="useCase"]::before,
+.specsplice-shell .specsplice-node[data-notation-kind="useCase"] > span {
+	/* Match notationNodeSize: the content rectangle stays clear of the curved border. */
+	width: 70%;
+	box-sizing: border-box;
+	flex-shrink: 0;
+}
+.specsplice-shell .specsplice-node[data-notation-kind="useCase"]::before {
+	margin-bottom: 0;
+	line-height: 16px;
+}
+.specsplice-shell .specsplice-node[data-notation-kind="useCase"] > .specsplice-node-name {
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+.specsplice-shell .specsplice-node[data-notation-kind="useCase"] > .specsplice-node-member {
+	padding-top: var(--vscode-spacing-size80);
+	text-align: center;
+}
+.specsplice-shell .specsplice-node[data-notation-kind="dataStore"],
+.specsplice-shell .specsplice-node[data-notation-kind="resource"] {
+	border-radius: 24px / 12px;
+	border-top-width: 3px;
+	border-bottom-width: 3px;
+}
+.specsplice-shell .specsplice-node[data-notation-kind="package"] {
+	border-top-width: 10px;
+	border-radius: var(--vscode-cornerRadius-small);
+}
+.specsplice-shell .specsplice-node[data-notation-kind="deploymentNode"],
+.specsplice-shell .specsplice-node[data-notation-kind="networkNode"] {
+	box-shadow: 5px -5px 0 var(--vscode-editor-background), 6px -6px 0 var(--vscode-panel-border);
+}
+.specsplice-shell .specsplice-node[data-notation-kind="system"],
+.specsplice-shell .specsplice-node[data-notation-kind="container"] {
+	border-width: 2px;
+}
+.specsplice-shell .specsplice-node[data-notation-kind="process"] {
+	border-radius: 32px;
+}
+.specsplice-shell .specsplice-connection path.specsplice-composition {
+	fill: var(--vscode-editor-foreground);
+}
+.specsplice-shell .specsplice-notation-boundary {
+	fill: none;
+	stroke: var(--vscode-descriptionForeground);
+	stroke-opacity: 0.55;
+	stroke-dasharray: 8 6;
+}
+
+.specsplice-shell .specsplice-notation-boundary[data-notation-kind="deploymentNode"] {
+	stroke: var(--vscode-contrastBorder, color-mix(in srgb, var(--vscode-descriptionForeground) 75%, transparent));
+	stroke-opacity: 1;
+}
+
+.specsplice-shell .specsplice-notation-boundary-label {
+	fill: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-body2);
+}
+.specsplice-shell .specsplice-notation-boundary,
+.specsplice-shell .specsplice-notation-boundary-label {
+	pointer-events: none;
+}
+
+.specsplice-shell .specsplice-node.is-boundary {
+	border-color: transparent;
+	border-width: 1px;
+	background: var(--vscode-editor-background);
+	text-align: left;
+	box-shadow: none;
+	border-radius: var(--vscode-cornerRadius-small);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size80);
+	line-height: 20px;
+}
+.specsplice-shell .specsplice-node.is-boundary[data-kind]::before {
+	display: none;
+}
+
+.specsplice-shell .specsplice-node.is-boundary[data-notation-kind="deploymentNode"] {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	color: var(--vscode-editor-foreground);
+	background: var(--vscode-editorWidget-background);
+	border-color: var(--vscode-contrastBorder, var(--vscode-descriptionForeground));
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-shell .specsplice-node.is-boundary[data-notation-kind="deploymentNode"] > .codicon {
+	flex: none;
+	font-size: var(--vscode-codiconFontSize);
+}
+
+.specsplice-shell .specsplice-node.is-boundary[data-notation-kind="deploymentNode"] > .specsplice-node-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.specsplice-shell .specsplice-node.is-boundary[data-notation-kind="deploymentNode"]:hover {
+	background: var(--vscode-list-hoverBackground, var(--vscode-editorWidget-background));
+}
+
+.specsplice-shell .specsplice-node.is-boundary[data-notation-kind="deploymentNode"][aria-pressed="true"] {
+	color: var(--vscode-list-activeSelectionForeground);
+	background: var(--vscode-list-activeSelectionBackground, var(--vscode-editorWidget-background));
+}
+
+.specsplice-shell .specsplice-node.is-boundary[data-notation-kind="deploymentNode"].specsplice-related-node {
+	border-color: var(--vscode-focusBorder);
+}
+
+.specsplice-shell .specsplice-node:is([data-notation-kind="start"], [data-notation-kind="end"], [data-notation-kind="decision"]) {
+	--specsplice-flow-node-fill: var(--vscode-editorWidget-background);
+	--specsplice-flow-node-outline: var(--vscode-contrastBorder, var(--vscode-descriptionForeground));
+	background: var(--specsplice-flow-node-fill);
+	border-color: var(--specsplice-flow-node-outline);
+	color: var(--vscode-editor-foreground);
+	text-align: center;
+}
+
+.specsplice-shell .specsplice-node:is([data-notation-kind="start"], [data-notation-kind="end"]) {
+	border-radius: 50%;
+	border-width: 2px;
+	padding: var(--vscode-spacing-size80);
+}
+
+.specsplice-shell .specsplice-node[data-notation-kind="end"] {
+	border-style: double;
+	border-width: 4px;
+}
+
+.specsplice-shell .specsplice-node[data-notation-kind="decision"] {
+	--specsplice-flow-node-fill: color-mix(in srgb, var(--vscode-charts-blue) 10%, var(--vscode-editor-background));
+	--specsplice-flow-node-outline: var(--vscode-contrastBorder, var(--vscode-charts-blue));
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	border: 0;
+	padding: 0;
+	background: transparent;
+	line-height: 20px;
+	clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+
+.specsplice-shell .specsplice-node > .specsplice-decision-shape {
+	width: 100%;
+	height: 100%;
+	fill: var(--specsplice-flow-node-fill);
+	stroke: var(--specsplice-flow-node-outline);
+	/* The clip path retains the inner half of the stroke and keeps the hit target diamond-shaped. */
+	stroke-width: 4px;
+}
+
+.specsplice-shell .specsplice-node[data-notation-kind="decision"] > span {
+	/* Match the centered content area in notationNodeSize. */
+	position: relative;
+	width: 60%;
+	flex-shrink: 0;
+	text-align: center;
+}
+
+.specsplice-shell .specsplice-node[data-notation-kind="decision"] > .specsplice-node-name {
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-shell .specsplice-node:is([data-notation-kind="start"], [data-notation-kind="end"], [data-notation-kind="decision"]):hover {
+	--specsplice-flow-node-fill: var(--vscode-button-secondaryHoverBackground, var(--vscode-editorWidget-background));
+}
+
+.specsplice-shell .specsplice-node:is([data-notation-kind="start"], [data-notation-kind="end"], [data-notation-kind="decision"])[aria-pressed="true"] {
+	--specsplice-flow-node-fill: var(--vscode-list-activeSelectionBackground, var(--vscode-editorWidget-background));
+	color: var(--vscode-list-activeSelectionForeground);
+}
+
+.specsplice-shell .specsplice-node:is([data-notation-kind="start"], [data-notation-kind="end"], [data-notation-kind="decision"]):is([aria-pressed="true"], .specsplice-related-node, :focus-visible) {
+	--specsplice-flow-node-outline: var(--vscode-contrastActiveBorder, var(--vscode-focusBorder));
+}
+
+.specsplice-shell .specsplice-node.is-connection-candidate {
+	--specsplice-connection-target-border: var(--vscode-contrastActiveBorder, var(--vscode-focusBorder));
+}
+
+.specsplice-shell .specsplice-node.is-connection-candidate:not(:focus-visible) {
+	outline: 1px dashed var(--specsplice-connection-target-border);
+	outline-offset: -1px;
+}
+
+.specsplice-shell .specsplice-node.is-connection-target:not(:focus-visible) {
+	outline: 2px solid var(--specsplice-connection-target-border);
+	outline-offset: -2px;
+}
+
+.specsplice-shell .specsplice-node[data-notation-kind="decision"].is-connection-candidate {
+	--specsplice-flow-node-outline: var(--specsplice-connection-target-border);
+}
+
+.specsplice-shell .specsplice-node[data-notation-kind="decision"]:is(:focus-visible, .is-connection-candidate) {
+	outline: none;
+}
+
+.specsplice-shell .specsplice-node[data-notation-kind="decision"].is-connection-candidate:not(:focus-visible, .is-connection-target) > .specsplice-decision-shape {
+	stroke-dasharray: 6 4;
+}
+
+.specsplice-shell .specsplice-node[data-notation-kind="decision"]:is(:focus-visible, .is-connection-target) > .specsplice-decision-shape {
+	stroke-width: 6px;
+}
+
+.specsplice-shell .specsplice-node[data-notation-kind="start"][data-kind]::before,
+.specsplice-shell .specsplice-node[data-notation-kind="end"][data-kind]::before,
+.specsplice-shell .specsplice-node[data-notation-kind="decision"][data-kind]::before {
+	display: none;
+}
+.specsplice-shell .specsplice-node.is-boundary[aria-pressed="true"] {
+	border-color: var(--vscode-focusBorder);
+}
+
+.specsplice-sequence .specsplice-sequence-frame {
+	fill: none;
+	stroke: var(--vscode-contrastBorder, var(--vscode-editorWidget-border, var(--vscode-descriptionForeground)));
+	stroke-width: 1;
+}
+
+/* Structural review stays readable alongside the diagram at narrow widths and in every theme. */
+.specsplice-structural-review {
+	min-width: 0;
+	max-width: 100%;
+	padding: var(--vscode-spacing-size160);
+	color: var(--vscode-foreground);
+	background: var(--vscode-editor-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, transparent);
+	border-radius: var(--vscode-cornerRadius-medium);
+	overflow-wrap: anywhere;
+}
+.specsplice-structural-review pre {
+	max-height: 240px;
+	max-width: 100%;
+	overflow: auto;
+	white-space: pre-wrap;
+}
+.specsplice-review-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size80);
+	padding-block: var(--vscode-spacing-size120);
+	background: var(--vscode-editor-background);
+	flex-shrink: 0;
+}
+.specsplice-structural-review button:focus-visible,
+.specsplice-structural-review summary:focus-visible,
+.specsplice-structural-review pre:focus-visible {
+	outline: 2px solid var(--vscode-focusBorder);
+	outline-offset: 2px;
+}
+
+/* Calm at rest: task context leads, supporting navigation uses the same quiet control tier. */
+.specsplice-shell .specsplice-navigation button:not(.specsplice-primary-action),
+.specsplice-floating-menu > button:not(.specsplice-primary-action),
+.specsplice-shell .specsplice-tools > .specsplice-options > summary {
+	background: transparent;
+	color: var(--vscode-foreground);
+}
+
+.specsplice-shell .specsplice-navigation button:not(.specsplice-primary-action):hover,
+.specsplice-floating-menu > button:not(.specsplice-primary-action):hover,
+.specsplice-shell .specsplice-tools > .specsplice-options > summary:hover {
+	background: var(--vscode-toolbar-hoverBackground);
+}
+
+.specsplice-shell .specsplice-project-name {
+	font-weight: var(--vscode-fontWeight-semiBold);
+	max-width: 32ch;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.specsplice-document-state {
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-body2);
+	max-width: 40ch;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-welcome,
+.specsplice-project-start,
+.specsplice-current-project {
+	width: min(100%, 880px);
+	margin-inline: auto;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-welcome,
+.specsplice-project-start {
+	padding-block: var(--vscode-spacing-size320);
+}
+
+.specsplice-eyebrow,
+.specsplice-supporting-text,
+.specsplice-welcome-task p {
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-body1);
+	line-height: 1.5;
+}
+
+.specsplice-eyebrow {
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.specsplice-intro {
+	max-width: 64ch;
+	line-height: 1.6;
+	margin-bottom: var(--vscode-spacing-size240);
+}
+
+.specsplice-welcome-tasks {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: var(--vscode-spacing-size240);
+	margin-block: var(--vscode-spacing-size320);
+}
+
+.specsplice-welcome-task {
+	min-width: 0;
+}
+
+.specsplice-welcome-task button {
+	font-weight: var(--vscode-fontWeight-semiBold);
+	max-width: 100%;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-start-template {
+	max-width: 64ch;
+	padding: var(--vscode-spacing-size240);
+	margin-block: var(--vscode-spacing-size240);
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-medium);
+	background: var(--vscode-sideBar-background);
+}
+
+.specsplice-start-template p {
+	line-height: 1.6;
+}
+
+.specsplice-current-project {
+	padding-bottom: var(--vscode-spacing-size240);
+}
+
+/* Focused: review is a working surface with persistent decisions and independently scrolling evidence. */
+.specsplice-review-mode > .specsplice-content {
+	display: flex;
+	overflow: hidden;
+	padding-block: var(--vscode-spacing-size120);
+}
+
+.specsplice-review-mode .specsplice-structural-review {
+	display: flex;
+	flex-direction: column;
+	width: min(100%, 960px);
+	min-height: 0;
+	box-sizing: border-box;
+	margin-inline: auto;
+}
+
+.specsplice-review-mode .specsplice-structural-review > h2,
+.specsplice-review-mode .specsplice-structural-review > p {
+	margin-block: var(--vscode-spacing-size40) var(--vscode-spacing-size80);
+	flex-shrink: 0;
+}
+
+.specsplice-review-body {
+	min-height: 0;
+	overflow: auto;
+	padding-inline-end: var(--vscode-spacing-size120);
+	line-height: 1.6;
+}
+
+.specsplice-review-actions button {
+	margin: 0;
+	max-width: 100%;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-review-changes,
+.specsplice-review-coverage {
+	margin-block: var(--vscode-spacing-size160) var(--vscode-spacing-size240);
+}
+
+.specsplice-review-changes p {
+	font-family: var(--monaco-monospace-font);
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.specsplice-review-preview {
+	margin: var(--vscode-spacing-size240) 0;
+	padding: var(--vscode-spacing-size160);
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-medium);
+	overflow: auto;
+}
+
+.specsplice-review-preview figcaption {
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-review-preview-actions {
+	margin: var(--vscode-spacing-size120) 0;
+}
+
+.specsplice-review-preview-viewport {
+	max-width: 100%;
+	overflow: auto;
+	overscroll-behavior-inline: contain;
+}
+
+.specsplice-review-preview-viewport.specsplice-preview-full-size img {
+	max-width: none;
+}
+
+.specsplice-review-preview img {
+	display: block;
+	max-width: 100%;
+	height: auto;
+}
+
+.specsplice-proposal-summary {
+	margin-block: var(--vscode-spacing-size160);
+}
+
+/* At high zoom, let the complete review scroll while its decision bar stays in reach. */
+.specsplice-review-mode.specsplice-short > .specsplice-content {
+	display: block;
+	overflow: auto;
+}
+
+.specsplice-review-mode.specsplice-short .specsplice-structural-review {
+	display: flex;
+}
+
+.specsplice-review-mode.specsplice-short .specsplice-review-actions {
+	order: -1;
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+}
+
+.specsplice-review-mode.specsplice-short .specsplice-review-body {
+	overflow: visible;
+	flex-shrink: 0;
+}
+
+@container (max-width: 600px) {
+	.specsplice-welcome-tasks {
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--vscode-spacing-size160);
+	}
+
+	.specsplice-welcome,
+	.specsplice-project-start {
+		padding-block: var(--vscode-spacing-size80);
+	}
+
+	.specsplice-review-mode > .specsplice-content {
+		padding: var(--vscode-spacing-size80);
+	}
+
+	.specsplice-review-mode .specsplice-structural-review {
+		padding: var(--vscode-spacing-size80);
+	}
+}
+
+/* One workspace, three clear destinations. Project controls do not compete with diagrams. */
+.specsplice-workspace-tabs {
+	display: flex;
+	flex-shrink: 0;
+	gap: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size160);
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	background: var(--vscode-editor-background);
+}
+
+.specsplice-workspace-tabs button[role="tab"] {
+	margin: 0;
+	background: transparent;
+	border-radius: 0;
+	border-bottom: 2px solid transparent;
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-workspace-tabs button[aria-selected="true"] {
+	color: var(--vscode-editor-foreground);
+	border-bottom-color: var(--vscode-tab-activeBorderTop, var(--vscode-focusBorder));
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-canvas-mode > .specsplice-workspace-tabs {
+	position: relative;
+	z-index: 6;
+}
+
+.specsplice-shell.specsplice-canvas-mode {
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr);
+}
+
+.specsplice-shell.specsplice-canvas-mode > .specsplice-content {
+	position: relative;
+	inset: auto;
+}
+
+.specsplice-action-group {
+	max-width: 880px;
+	margin-block: var(--vscode-spacing-size240);
+}
+
+.specsplice-action-group > h2,
+.specsplice-menu-group > h3 {
+	margin-block: 0 var(--vscode-spacing-size80);
+}
+
+.specsplice-action-group > p {
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-action-list {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+	gap: var(--vscode-spacing-size80);
+}
+
+.specsplice-action-list > button {
+	margin: 0;
+	padding: var(--vscode-spacing-size120) var(--vscode-spacing-size160);
+	text-align: start;
+}
+
+.specsplice-code-page {
+	max-width: 1040px;
+	margin-inline: auto;
+}
+
+.specsplice-code-page > h1 {
+	margin-block: 0 var(--vscode-spacing-size80);
+}
+
+.specsplice-page-description,
+.specsplice-action-reason {
+	color: var(--vscode-descriptionForeground);
+	line-height: 1.6;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-code-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+	gap: var(--vscode-spacing-size160);
+}
+
+.specsplice-code-panel {
+	min-width: 0;
+	margin-block: var(--vscode-spacing-size160);
+	padding: var(--vscode-spacing-size200);
+	border: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	border-radius: var(--vscode-cornerRadius-medium);
+}
+
+.specsplice-code-grid > .specsplice-code-panel {
+	margin-block: 0;
+}
+
+.specsplice-code-panel > h2 {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size100);
+	margin-block: 0 var(--vscode-spacing-size80);
+	font-size: var(--vscode-fontSize-heading3);
+}
+
+.specsplice-code-panel > h2 > .codicon {
+	color: var(--vscode-textLink-foreground);
+}
+
+.specsplice-code-panel > p {
+	margin-block: var(--vscode-spacing-size80) var(--vscode-spacing-size160);
+}
+
+.specsplice-code-panel button {
+	max-width: 100%;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-code-primary {
+	background: var(--vscode-sideBar-background);
+	border-inline-start: 2px solid var(--vscode-focusBorder);
+}
+
+.specsplice-code-status {
+	padding: var(--vscode-spacing-size100) var(--vscode-spacing-size120);
+	border-inline-start: 2px solid var(--vscode-panel-border);
+	line-height: 1.6;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-code-recovery {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+	gap: var(--vscode-spacing-size120);
+}
+
+.specsplice-code-recovery button {
+	width: 100%;
+	margin: 0;
+}
+
+.specsplice-code-panel .specsplice-action-reason {
+	font-size: var(--vscode-fontSize-body2);
+	margin-block: var(--vscode-spacing-size60) var(--vscode-spacing-size120);
+}
+
+.monaco-dialog-box:has(.specsplice-deletion-dialog) {
+	width: 640px;
+	min-width: min(360px, 90vw);
+	border-radius: var(--vscode-cornerRadius-large);
+}
+
+.monaco-dialog-box:has(.specsplice-deletion-details) {
+	width: 760px;
+}
+
+.specsplice-deletion-dialog {
+	font-size: var(--vscode-fontSize-body1);
+	line-height: 1.6;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-deletion-summary ul {
+	padding-block: var(--vscode-spacing-size120);
+	margin-block: var(--vscode-spacing-size80);
+	border-block: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+}
+
+.specsplice-deletion-summary li {
+	margin-block: var(--vscode-spacing-size80);
+}
+
+.specsplice-deletion-summary > p:last-child {
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-deletion-report {
+	max-height: 52vh;
+	overflow-y: auto;
+	padding-inline-end: var(--vscode-spacing-size120);
+}
+
+.specsplice-deletion-report h3 {
+	font-size: var(--vscode-fontSize-heading3);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	margin-block: var(--vscode-spacing-size200) var(--vscode-spacing-size80);
+	padding-bottom: var(--vscode-spacing-size80);
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+}
+
+.specsplice-deletion-report h3:first-child {
+	margin-top: 0;
+}
+
+.specsplice-deletion-report li {
+	margin-block: var(--vscode-spacing-size120);
+}
+
+.specsplice-deletion-report li > p {
+	margin-block: var(--vscode-spacing-size40);
+}
+
+.specsplice-menu-group {
+	padding-block: var(--vscode-spacing-size120);
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+}
+
+.specsplice-menu-group > h3 {
+	font-size: var(--vscode-fontSize-label1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-menu-items,
+.specsplice-menu-items .specsplice-editing {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+}
+
+.specsplice-menu-items .specsplice-navigation {
+	flex-direction: row;
+	align-items: center;
+	max-height: none;
+}
+
+.specsplice-menu-items .specsplice-editing {
+	margin-block: 0;
+}
+
+.specsplice-menu-items .specsplice-editing-history {
+	align-self: flex-start;
+}
+
+.specsplice-review-blockers {
+	padding: var(--vscode-spacing-size120) var(--vscode-spacing-size160);
+	margin-block: var(--vscode-spacing-size80);
+	border-inline-start: 2px solid var(--vscode-editorWarning-foreground);
+	background: var(--vscode-inputValidation-warningBackground);
+	max-height: 25vh;
+	overflow: auto;
+	flex-shrink: 0;
+}
+
+.specsplice-review-blockers ul {
+	padding-inline-start: var(--vscode-spacing-size200);
+	margin-block: var(--vscode-spacing-size80);
+}
+
+.specsplice-ai-dialog {
+	color: var(--vscode-editor-foreground);
+	background: var(--vscode-editor-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-large);
+	box-shadow: 0 8px 32px var(--vscode-widget-shadow);
+	width: min(960px, calc(100vw - 48px));
+	height: min(800px, calc(100vh - 48px));
+	max-width: none;
+	max-height: none;
+	padding: 0;
+	font-family: inherit;
+	font-size: var(--vscode-fontSize-body1);
+}
+
+.specsplice-ai-dialog[open] {
+	display: flex;
+	flex-direction: column;
+}
+
+.specsplice-ai-dialog::backdrop {
+	background: var(--vscode-widget-shadow);
+}
+
+.specsplice-ai-dialog-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vscode-spacing-size160);
+	padding: var(--vscode-spacing-size160) var(--vscode-spacing-size240);
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+}
+
+.specsplice-ai-dialog-header h2 {
+	font-size: var(--vscode-fontSize-heading2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	margin: 0;
+}
+
+.specsplice-ai-dialog-header button,
+.specsplice-ai-composer button {
+	font: inherit;
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size160);
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, transparent);
+	border-radius: var(--vscode-cornerRadius-small);
+	color: var(--vscode-button-foreground);
+	background: var(--vscode-button-background);
+	cursor: pointer;
+}
+
+.specsplice-ai-dialog-header button {
+	color: var(--vscode-button-secondaryForeground);
+	background: var(--vscode-button-secondaryBackground);
+}
+
+.specsplice-ai-dialog button:focus-visible,
+.specsplice-ai-composer textarea:focus-visible {
+	outline: 2px solid var(--vscode-focusBorder);
+	outline-offset: 2px;
+}
+
+.specsplice-ai-dialog-hint {
+	color: var(--vscode-descriptionForeground);
+	padding: var(--vscode-spacing-size120) var(--vscode-spacing-size240);
+	margin: 0;
+}
+
+.specsplice-ai-dialog-content {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+.specsplice-ai-dialog-content > .interactive-session {
+	flex: 1;
+	min-height: 0;
+}
+
+.specsplice-ai-transcript {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	padding: var(--vscode-spacing-size160) var(--vscode-spacing-size240);
+}
+
+.specsplice-ai-message {
+	margin-block-end: var(--vscode-spacing-size240);
+	line-height: 1.6;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-ai-message strong {
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-ai-message > div {
+	white-space: pre-wrap;
+}
+
+.specsplice-ai-dialog-status {
+	margin: 0;
+	padding-inline: var(--vscode-spacing-size240);
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-ai-dialog-status[role="alert"] {
+	color: var(--vscode-errorForeground);
+}
+
+.specsplice-ai-composer {
+	display: flex;
+	align-items: flex-end;
+	gap: var(--vscode-spacing-size120);
+	padding: var(--vscode-spacing-size160) var(--vscode-spacing-size240);
+}
+
+.specsplice-ai-composer textarea {
+	flex: 1;
+	min-width: 0;
+	resize: vertical;
+	max-height: 200px;
+	font: inherit;
+	padding: var(--vscode-spacing-size120);
+	color: var(--vscode-input-foreground);
+	background: var(--vscode-input-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-input-border, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-small);
+}
+
+.specsplice-ai-composer button:disabled {
+	color: var(--vscode-disabledForeground);
+	cursor: default;
+}
+
+.specsplice-ai-composer button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--vscode-spacing-size80);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.specsplice-ai-composer .codicon-modifier-spin {
+		animation: none;
+	}
+}
+
+/* The workspace carries three destinations; drawing tools belong to the canvas. */
+.specsplice-workspace-bar {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+	min-width: 0;
+	position: relative;
+	z-index: 8;
+	background: var(--vscode-editor-background);
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+}
+
+.specsplice-workspace-bar button,
+.specsplice-workspace-bar summary {
+	margin: 0;
+	background: transparent;
+	white-space: nowrap;
+}
+
+.specsplice-workspace-bar .specsplice-project-menu {
+	max-width: 30%;
+}
+
+.specsplice-workspace-bar .specsplice-project-menu > summary {
+	display: block;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-workspace-bar .specsplice-project-menu > summary::after {
+	content: '⌄';
+	margin-inline-start: var(--vscode-spacing-size80);
+}
+
+.specsplice-workspace-bar .specsplice-project-menu > .specsplice-options-content {
+	position: absolute;
+	left: var(--vscode-spacing-size120);
+	top: 100%;
+	width: min(260px, calc(100% - 24px));
+	display: flex;
+	flex-direction: column;
+	padding: var(--vscode-spacing-size80);
+	background: var(--vscode-editorWidget-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-large);
+	box-shadow: 0 4px 16px var(--vscode-widget-shadow);
+}
+
+.specsplice-workspace-bar .specsplice-project-menu:not([open]) > .specsplice-options-content {
+	display: none;
+}
+
+.specsplice-workspace-bar .specsplice-diagram-picker {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-workspace-trailing {
+	margin-inline-start: auto;
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	flex-shrink: 0;
+}
+
+.specsplice-shell .specsplice-workspace-trailing > button,
+.specsplice-shell .specsplice-navigation > button {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size40);
+}
+
+.specsplice-workspace-trailing > button > .codicon,
+.specsplice-navigation > button > .codicon {
+	flex-shrink: 0;
+}
+
+.specsplice-shell .specsplice-workspace-trailing .specsplice-document-state {
+	max-width: 180px;
+	font-size: var(--vscode-fontSize-body2);
+	color: var(--vscode-descriptionForeground);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.specsplice-shell .specsplice-floating-menu {
+	top: var(--vscode-spacing-size120);
+	left: var(--vscode-spacing-size120);
+	right: auto;
+	max-width: calc(100% - 24px);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-large);
+	background: var(--vscode-editorWidget-background);
+	box-shadow: 0 4px 16px var(--vscode-widget-shadow);
+	padding: var(--vscode-spacing-size80);
+}
+
+.specsplice-shell .specsplice-floating-menu > .specsplice-options > .specsplice-options-content {
+	width: min(300px, calc(100cqw - 24px));
+}
+
+.specsplice-shell .specsplice-floating-menu > .specsplice-options > .specsplice-options-content > .specsplice-options > summary {
+	width: 100%;
+}
+
+.specsplice-shell .specsplice-floating-menu .specsplice-options-content button {
+	display: block;
+	width: 100%;
+	white-space: normal;
+	text-align: start;
+}
+
+.specsplice-shell .specsplice-floating-menu > .specsplice-options > .specsplice-options-content > .specsplice-options,
+.specsplice-shell .specsplice-floating-menu > .specsplice-options > .specsplice-options-content > button {
+	margin-block-end: var(--vscode-spacing-size80);
+}
+
+.specsplice-shell .specsplice-content > .specsplice-options {
+	max-width: 720px;
+	margin-block: var(--vscode-spacing-size120);
+}
+
+.specsplice-shell .specsplice-content > .specsplice-options > summary {
+	width: 100%;
+	padding: var(--vscode-spacing-size160);
+	background: var(--vscode-editorWidget-background);
+	font-size: var(--vscode-fontSize-body1);
+}
+
+.specsplice-shell .specsplice-content > .specsplice-options .specsplice-options-content button {
+	margin-block: var(--vscode-spacing-size40);
+}
+
+.specsplice-outline-tools {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size40);
+}
+
+.specsplice-outline-tools > button,
+.specsplice-outline-tools > .specsplice-options > summary {
+	background: transparent;
+	margin: 0;
+}
+
+.specsplice-shell.specsplice-compact .specsplice-workspace-trailing > .specsplice-document-state {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	clip-path: inset(50%);
+	overflow: hidden;
+}
+
+.specsplice-shell.specsplice-compact .specsplice-workspace-bar {
+	gap: var(--vscode-spacing-size40);
+	padding-inline: var(--vscode-spacing-size80);
+}
+
+.specsplice-shell .specsplice-welcome-task {
+	padding: 0;
+	border: 0;
+}
+
+.specsplice-shell .specsplice-welcome-task > button {
+	width: 100%;
+	padding: var(--vscode-spacing-size160) var(--vscode-spacing-size240);
+}
+
+.specsplice-canvas-history {
+	display: flex;
+	gap: var(--vscode-spacing-size40);
+	border-inline-start: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	padding-inline-start: var(--vscode-spacing-size80);
+}
+
+.specsplice-empty-canvas {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	pointer-events: none;
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-shell .specsplice-floating-zoom,
+.specsplice-shell .specsplice-floating-menu {
+	box-sizing: border-box;
+}
+
+.specsplice-shell .specsplice-floating-zoom {
+	flex-wrap: wrap;
+}
+
+.specsplice-workspace-bar .specsplice-diagram-picker[aria-haspopup="listbox"]::after {
+	content: '⌄';
+	margin-inline-start: var(--vscode-spacing-size80);
+}
+
+/* Native window controls and dragging remain available; diagram work has its own navigation. */
+.monaco-workbench.specsplice-diagram-focus .part.titlebar .titlebar-center,
+.monaco-workbench.specsplice-diagram-focus .part.titlebar .center-adjacent-toolbar-container,
+.monaco-workbench.specsplice-diagram-focus .part.titlebar .action-toolbar-container,
+.monaco-workbench.specsplice-diagram-focus .part.titlebar .update-toolbar-container {
+	visibility: hidden;
+	pointer-events: none;
+}
+
+/* On narrow workspaces, keep project identity and the current diagram readable. */
+.specsplice-shell.specsplice-compact .specsplice-workspace-bar {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.specsplice-shell.specsplice-compact .specsplice-workspace-bar .specsplice-project-menu {
+	max-width: 100%;
+}
+
+.specsplice-shell.specsplice-compact .specsplice-workspace-trailing {
+	grid-column: 2;
+	grid-row: 1;
+}
+
+.specsplice-shell.specsplice-compact .specsplice-workspace-bar > .specsplice-diagram-picker {
+	grid-column: 1 / -1;
+	grid-row: 2;
+	max-width: 100%;
+	justify-self: start;
+	text-align: start;
+}
+
+@media (max-width: 640px) {
+	.monaco-workbench.specsplice-diagram-focus .quick-input-widget {
+		box-sizing: border-box;
+		width: calc(100% - 24px) !important;
+		left: 12px !important;
+	}
+}
+
+/* Project Home keeps the first feature prominent while examples and guidance support it. */
+.specsplice-project-home {
+	width: min(100%, 1040px);
+	margin-inline: auto;
+	padding-block: var(--vscode-spacing-size320);
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-shell .specsplice-project-home h1,
+.specsplice-shell .specsplice-project-home h2,
+.specsplice-shell .specsplice-project-home h3 {
+	margin: 0;
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-shell .specsplice-project-home h2,
+.specsplice-shell .specsplice-project-home h3 {
+	font-size: var(--vscode-fontSize-heading3);
+}
+
+.specsplice-shell .specsplice-project-home button,
+.specsplice-shell .specsplice-project-home summary {
+	margin: 0;
+	min-width: 0;
+	max-width: 100%;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-shell .specsplice-project-home button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--vscode-spacing-size80);
+	font-size: var(--vscode-fontSize-label1);
+	min-height: 32px;
+}
+
+.specsplice-project-home .codicon {
+	font-size: var(--vscode-codiconFontSize);
+	flex-shrink: 0;
+}
+
+.specsplice-home-heading {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vscode-spacing-size240);
+	margin-block-end: var(--vscode-spacing-size280);
+}
+
+.specsplice-home-heading > div,
+.specsplice-home-main,
+.specsplice-home-main > section,
+.specsplice-home-guide {
+	min-width: 0;
+}
+
+.specsplice-home-heading > div:first-child {
+	flex: 1;
+}
+
+.specsplice-home-heading p {
+	margin: var(--vscode-spacing-size80) 0 0;
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.specsplice-home-header-actions,
+.specsplice-home-feature-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size80);
+}
+
+.specsplice-home-header-actions {
+	justify-content: flex-end;
+}
+
+.specsplice-home-layout {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 200px;
+	align-items: start;
+	gap: var(--vscode-spacing-size320);
+}
+
+.specsplice-home-main {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size280);
+}
+
+.specsplice-home-start {
+	padding: var(--vscode-spacing-size280);
+	background: color-mix(in srgb, var(--vscode-button-background) 7%, var(--vscode-editor-background));
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, color-mix(in srgb, var(--vscode-focusBorder) 30%, var(--vscode-panel-border)));
+	border-radius: var(--vscode-cornerRadius-medium);
+}
+
+.specsplice-home-start .specsplice-eyebrow {
+	margin: 0;
+	color: var(--vscode-textLink-foreground);
+	font-size: var(--vscode-fontSize-label1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-shell .specsplice-home-start h2 {
+	margin-block-start: var(--vscode-spacing-size120);
+	font-size: var(--vscode-fontSize-heading2);
+}
+
+.specsplice-home-description {
+	max-width: 60ch;
+	margin: var(--vscode-spacing-size80) 0 0;
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-body1);
+}
+
+.specsplice-shell .specsplice-home-start > button {
+	margin-block-start: var(--vscode-spacing-size240);
+}
+
+.specsplice-home-includes {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size80) var(--vscode-spacing-size160);
+	margin-block-start: var(--vscode-spacing-size160);
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-body2);
+}
+
+.specsplice-home-includes > span {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+}
+
+.specsplice-home-feature-list,
+.specsplice-home-example-grid,
+.specsplice-home-system-diagrams > .specsplice-home-feature-actions {
+	margin-block-start: var(--vscode-spacing-size160);
+}
+
+.specsplice-home-feature-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size120);
+}
+
+.specsplice-home-feature,
+.specsplice-home-example {
+	min-width: 0;
+	background: var(--vscode-editorWidget-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-medium);
+}
+
+.specsplice-home-feature {
+	padding: var(--vscode-spacing-size200);
+}
+
+.specsplice-shell .specsplice-home-feature h3 > button {
+	justify-content: flex-start;
+	padding: 0;
+	background: transparent;
+	color: var(--vscode-textLink-foreground);
+	font-size: inherit;
+}
+
+.specsplice-home-feature > h3 + .specsplice-home-feature-actions,
+.specsplice-shell .specsplice-home-resume > button,
+.specsplice-shell .specsplice-home-guide-note + button {
+	margin-block-start: var(--vscode-spacing-size120);
+}
+
+.specsplice-home-feature > p {
+	margin: var(--vscode-spacing-size80) 0 var(--vscode-spacing-size160);
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.specsplice-home-example-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--vscode-spacing-size120);
+}
+
+.specsplice-home-example {
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+.specsplice-home-example-preview {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) var(--vscode-codiconFontSize) minmax(0, 1fr);
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size200) var(--vscode-spacing-size160);
+	background: var(--vscode-sideBar-background);
+	border-block-end: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-home-example-node {
+	min-width: 0;
+	padding: var(--vscode-spacing-size80);
+	background: var(--vscode-editorWidget-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-small);
+	font-size: var(--vscode-fontSize-body2);
+	text-align: center;
+}
+
+.specsplice-home-example-node:last-child {
+	color: var(--vscode-editor-foreground);
+	background: color-mix(in srgb, var(--vscode-button-background) 10%, var(--vscode-editorWidget-background));
+	border-color: var(--vscode-contrastBorder, color-mix(in srgb, var(--vscode-focusBorder) 50%, var(--vscode-panel-border)));
+}
+
+.specsplice-home-example-body {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	align-items: flex-start;
+	min-width: 0;
+	padding: var(--vscode-spacing-size160);
+}
+
+.specsplice-home-example-body > p {
+	margin: var(--vscode-spacing-size60) 0 var(--vscode-spacing-size160);
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.specsplice-home-example-body > .specsplice-options {
+	width: 100%;
+	margin-block-start: auto;
+}
+
+.specsplice-shell .specsplice-home-example .specsplice-options > summary,
+.specsplice-shell .specsplice-home-guide > .specsplice-options > summary {
+	padding: var(--vscode-spacing-size40) 0;
+	background: transparent;
+	border-color: transparent;
+}
+
+.specsplice-shell .specsplice-home-example .specsplice-options > summary {
+	color: var(--vscode-textLink-foreground);
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.specsplice-shell .specsplice-home-example .specsplice-options > summary:hover {
+	text-decoration: underline;
+}
+
+.specsplice-shell .specsplice-project-home .specsplice-options[open] > .specsplice-options-content {
+	margin-block-start: var(--vscode-spacing-size120);
+	padding: 0;
+	background: transparent;
+	border-radius: 0;
+	max-height: none;
+	overflow: visible;
+}
+
+.specsplice-home-example-flow {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size160);
+	background: var(--vscode-editor-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-small);
+	font-size: var(--vscode-fontSize-body2);
+	text-align: center;
+}
+
+.specsplice-home-example-flow p {
+	margin: 0;
+}
+
+.specsplice-shell .specsplice-home-example .specsplice-options-content > button {
+	margin-block-start: var(--vscode-spacing-size160);
+}
+
+.specsplice-shell .specsplice-home-guide > .specsplice-options > summary {
+	color: var(--vscode-editor-foreground);
+	font-size: var(--vscode-fontSize-heading3);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-home-steps {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size240);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	counter-reset: specsplice-home-step;
+}
+
+.specsplice-home-steps > li {
+	display: grid;
+	grid-template-columns: 24px minmax(0, 1fr);
+	align-items: start;
+	gap: var(--vscode-spacing-size40) var(--vscode-spacing-size100);
+	min-width: 0;
+}
+
+.specsplice-home-steps > li::before {
+	content: counter(specsplice-home-step);
+	counter-increment: specsplice-home-step;
+	grid-row: 1 / 3;
+	display: grid;
+	place-items: center;
+	box-sizing: border-box;
+	width: 24px;
+	height: 24px;
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-circle);
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-body2);
+}
+
+.specsplice-shell .specsplice-home-steps h3 {
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.specsplice-home-steps p,
+.specsplice-home-guide-note {
+	margin: 0;
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-body2);
+}
+
+.specsplice-home-guide-note {
+	margin-block-start: var(--vscode-spacing-size240);
+	padding-block-start: var(--vscode-spacing-size160);
+	border-block-start: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+}
+
+@container (max-width: 900px) {
+	.specsplice-home-layout {
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--vscode-spacing-size280);
+	}
+
+	.specsplice-home-guide {
+		padding-block-start: var(--vscode-spacing-size200);
+		border-block-start: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+	}
+
+	.specsplice-home-steps {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: var(--vscode-spacing-size160);
+	}
+}
+
+@container (max-width: 600px) {
+	.specsplice-project-home {
+		padding-block: var(--vscode-spacing-size160);
+	}
+
+	.specsplice-home-heading {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--vscode-spacing-size160);
+		margin-block-end: var(--vscode-spacing-size240);
+	}
+
+	.specsplice-home-header-actions {
+		justify-content: flex-start;
+	}
+
+	.specsplice-home-start {
+		padding: var(--vscode-spacing-size200);
+	}
+
+	.specsplice-home-example-grid,
+	.specsplice-home-steps {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.specsplice-home-feature {
+		padding: var(--vscode-spacing-size160);
+	}
+}
+
+/* Action surfaces share roles, while ordinary information disclosures keep their own layout. */
+.specsplice-menu-header {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--vscode-spacing-size120);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+}
+
+.specsplice-menu-header-text {
+	flex: 1;
+	min-width: 0;
+}
+
+.specsplice-shell .specsplice-action-menu .specsplice-menu-header h2,
+.specsplice-sidebar .specsplice-action-menu .specsplice-menu-header h2 {
+	margin: 0;
+	font-size: var(--vscode-fontSize-heading3);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-editor-foreground);
+	overflow-wrap: anywhere;
+}
+
+.specsplice-shell .specsplice-action-menu .specsplice-menu-header p,
+.specsplice-sidebar .specsplice-action-menu .specsplice-menu-header p {
+	margin: var(--vscode-spacing-size40) 0 0;
+	font-size: var(--vscode-fontSize-body2);
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-menu-section {
+	padding-block: var(--vscode-spacing-size80);
+}
+
+.specsplice-menu-section + .specsplice-menu-section,
+.specsplice-menu-section.specsplice-menu-danger {
+	border-block-start: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	margin-block-start: var(--vscode-spacing-size40);
+}
+
+.specsplice-shell .specsplice-action-menu .specsplice-menu-section-title,
+.specsplice-sidebar .specsplice-action-menu .specsplice-menu-section-title {
+	margin: 0;
+	padding: 0 var(--vscode-spacing-size80) var(--vscode-spacing-size60);
+	font-size: var(--vscode-fontSize-label1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-menu-section-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size20);
+	min-width: 0;
+}
+
+.specsplice-menu-section-compact {
+	padding-block: var(--vscode-spacing-size40);
+}
+
+.specsplice-menu-section-description {
+	margin: 0;
+	padding: 0 var(--vscode-spacing-size80) var(--vscode-spacing-size80);
+	font-size: var(--vscode-fontSize-body2);
+	color: var(--vscode-descriptionForeground);
+	line-height: 1.5;
+}
+
+.specsplice-shell .specsplice-action-menu button.specsplice-menu-action,
+.specsplice-sidebar .specsplice-action-menu button.specsplice-menu-action {
+	display: grid;
+	grid-template-columns: var(--vscode-spacing-size160) minmax(0, 1fr) auto;
+	align-items: center;
+	gap: var(--vscode-spacing-size100);
+	margin: 0;
+	padding: var(--vscode-spacing-size80);
+	width: 100%;
+	min-height: var(--vscode-spacing-size360);
+	text-align: start;
+	white-space: normal;
+	background: transparent;
+	color: var(--vscode-editor-foreground);
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, transparent);
+	border-radius: var(--vscode-cornerRadius-small);
+}
+
+.specsplice-shell .specsplice-action-menu button.specsplice-menu-action:hover:not(:disabled),
+.specsplice-sidebar .specsplice-action-menu button.specsplice-menu-action:hover:not(:disabled) {
+	background: var(--vscode-list-hoverBackground);
+}
+
+.specsplice-menu-action-text {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size20);
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-menu-action-label {
+	font-size: var(--vscode-fontSize-body1);
+	font-weight: var(--vscode-fontWeight-regular);
+}
+
+.specsplice-menu-action-description,
+.specsplice-menu-action-detail {
+	font-size: var(--vscode-fontSize-body2);
+	color: var(--vscode-descriptionForeground);
+	font-weight: var(--vscode-fontWeight-regular);
+	line-height: 1.5;
+}
+
+.specsplice-menu-action-detail {
+	max-width: 12ch;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-menu-action-trailing {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	min-width: 0;
+}
+
+.specsplice-menu-action-arrow,
+.specsplice-menu-action > .codicon,
+.specsplice-menu-header > .codicon {
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-action-menu .codicon {
+	font-size: var(--vscode-codiconFontSize);
+}
+
+.specsplice-menu-header > .codicon {
+	margin-block-start: var(--vscode-spacing-size20);
+}
+
+.specsplice-shell .specsplice-action-menu button.specsplice-menu-action-primary,
+.specsplice-sidebar .specsplice-action-menu button.specsplice-menu-action-primary {
+	background: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
+}
+
+.specsplice-shell .specsplice-action-menu button.specsplice-menu-action-primary:hover:not(:disabled),
+.specsplice-sidebar .specsplice-action-menu button.specsplice-menu-action-primary:hover:not(:disabled) {
+	background: var(--vscode-button-hoverBackground);
+}
+
+.specsplice-menu-action-primary > .codicon,
+.specsplice-menu-action-primary .specsplice-menu-action-description,
+.specsplice-menu-action-primary .specsplice-menu-action-detail {
+	color: inherit;
+}
+
+.specsplice-menu-action-primary .specsplice-menu-action-label {
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-shell .specsplice-action-menu button.specsplice-menu-action-destructive,
+.specsplice-sidebar .specsplice-action-menu button.specsplice-menu-action-destructive,
+.specsplice-menu-action-destructive > .codicon {
+	color: var(--vscode-errorForeground);
+}
+
+.specsplice-shell .specsplice-action-menu button.specsplice-menu-action:disabled,
+.specsplice-sidebar .specsplice-action-menu button.specsplice-menu-action:disabled {
+	color: var(--vscode-disabledForeground);
+	cursor: default;
+}
+
+.specsplice-shell .specsplice-action-menu button.specsplice-menu-action[aria-current="true"],
+.specsplice-sidebar .specsplice-action-menu button.specsplice-menu-action[aria-current="true"] {
+	color: var(--vscode-editor-foreground);
+	background: var(--vscode-list-inactiveSelectionBackground);
+}
+
+.specsplice-menu-fact {
+	display: grid;
+	grid-template-columns: minmax(6em, 1fr) minmax(0, 1.5fr);
+	gap: var(--vscode-spacing-size120);
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size80);
+	margin: 0;
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.specsplice-menu-fact dt {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-menu-fact dd {
+	margin: 0;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-shell .specsplice-action-menu .specsplice-menu-disclosure > summary,
+.specsplice-sidebar .specsplice-action-menu .specsplice-menu-disclosure > summary {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size100);
+	width: 100%;
+	margin: 0;
+	padding: var(--vscode-spacing-size100) var(--vscode-spacing-size80);
+	font-size: var(--vscode-fontSize-label1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	background: transparent;
+	list-style: none;
+}
+
+.specsplice-menu-disclosure > summary::-webkit-details-marker {
+	display: none;
+}
+
+.specsplice-menu-disclosure-label {
+	flex: 1;
+	min-width: 0;
+}
+
+.specsplice-menu-disclosure-chevron {
+	display: flex;
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-menu-disclosure[open] > summary .specsplice-menu-disclosure-chevron {
+	transform: rotate(90deg);
+}
+
+.specsplice-shell .specsplice-action-menu .specsplice-menu-disclosure[open] > .specsplice-menu-disclosure-body,
+.specsplice-sidebar .specsplice-action-menu .specsplice-menu-disclosure[open] > .specsplice-menu-disclosure-body {
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size80) var(--vscode-spacing-size80);
+	background: transparent;
+	border-inline-start: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	border-radius: 0;
+	max-height: none;
+	overflow: visible;
+}
+
+.specsplice-shell .specsplice-inspector-sheet .specsplice-inspector-summary,
+.specsplice-shell .specsplice-inspector-sheet .specsplice-inspector-description {
+	margin: 0;
+	padding: 0 var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+	font-size: var(--vscode-fontSize-label1);
+	color: var(--vscode-descriptionForeground);
+	line-height: 1.5;
+}
+
+.specsplice-canvas-mode aside.specsplice-properties.specsplice-inspector-sheet {
+	width: min(352px, calc(100% - 24px));
+	max-height: min(76%, 720px);
+	padding: var(--vscode-spacing-size120);
+}
+
+.specsplice-canvas-mode .specsplice-inspector-sheet .specsplice-menu-header h2 {
+	font-size: var(--vscode-fontSize-heading2);
+}
+
+.specsplice-shell .specsplice-workspace-bar .specsplice-project-menu > .specsplice-action-menu {
+	width: min(304px, calc(100% - 24px));
+	max-height: min(720px, calc(100vh - 80px));
+	padding: var(--vscode-spacing-size80);
+	overflow-y: auto;
+}
+
+.specsplice-shell .specsplice-floating-menu > .specsplice-options > .specsplice-action-menu {
+	width: min(336px, calc(100cqw - 24px));
+}
+
+@media (pointer: coarse) {
+	.specsplice-shell .specsplice-action-menu button.specsplice-menu-action,
+	.specsplice-sidebar .specsplice-action-menu button.specsplice-menu-action {
+		min-height: calc(var(--vscode-spacing-size400) + var(--vscode-spacing-size40));
+	}
+}
+
+.specsplice-tabs {
+	display: flex;
+	flex-shrink: 0;
+	gap: var(--vscode-spacing-size40);
+	border-block-end: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+}
+
+.specsplice-shell .specsplice-tabs > button[role="tab"] {
+	position: relative;
+	flex: 1;
+	min-width: 0;
+	min-height: var(--vscode-spacing-size400);
+	margin: 0;
+	padding: var(--vscode-spacing-size100) var(--vscode-spacing-size60);
+	border-radius: 0;
+	background: transparent;
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label1);
+	text-align: center;
+	overflow-wrap: anywhere;
+}
+
+.specsplice-shell .specsplice-tabs > button[role="tab"]:hover {
+	background: var(--vscode-list-hoverBackground);
+}
+
+.specsplice-shell .specsplice-tabs > button[aria-selected="true"] {
+	color: var(--vscode-editor-foreground);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-tabs > button[aria-selected="true"]::after {
+	content: '';
+	position: absolute;
+	inset-inline: var(--vscode-spacing-size60);
+	bottom: 0;
+	height: var(--vscode-spacing-size20);
+	background: var(--vscode-tab-activeBorderTop, var(--vscode-focusBorder));
+}
+
+.specsplice-tab-panel[hidden] {
+	display: none;
+}
+
+.specsplice-tab-panel:focus-visible {
+	outline: 2px solid var(--vscode-focusBorder);
+	outline-offset: -2px;
+}
+
+.specsplice-canvas-mode aside.specsplice-properties.specsplice-inspector-tabbed {
+	display: flex;
+	flex-direction: column;
+	width: min(384px, calc(100% - 24px));
+	height: min(82%, 760px);
+	max-height: min(82%, 760px);
+	padding: 0;
+	overflow: hidden;
+}
+
+.specsplice-inspector-tabbed > .specsplice-menu-header {
+	flex-shrink: 0;
+	padding: var(--vscode-spacing-size160);
+	padding-inline-end: var(--vscode-spacing-size400);
+}
+
+.specsplice-shell .specsplice-menu-header > button.specsplice-menu-header-action {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: var(--vscode-spacing-size40);
+	width: auto;
+	margin: 0;
+	padding: 0 var(--vscode-spacing-size40);
+	background: transparent;
+	color: var(--vscode-foreground);
+	font-size: var(--vscode-fontSize-body2);
+}
+
+.specsplice-shell .specsplice-menu-header > button.specsplice-menu-header-action:hover {
+	background: var(--vscode-toolbar-hoverBackground);
+}
+
+.specsplice-canvas-mode aside.specsplice-properties.specsplice-inspector-tabbed > button:first-child {
+	position: absolute;
+	top: var(--vscode-spacing-size100);
+	right: var(--vscode-spacing-size100);
+	margin: 0;
+	z-index: 1;
+}
+
+.specsplice-canvas-mode.specsplice-narrow aside.specsplice-properties.specsplice-inspector-tabbed {
+	height: min(82%, 760px, calc(100% - 84px));
+	max-height: calc(100% - 84px);
+}
+
+.specsplice-inspector-tabs {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.specsplice-inspector-tabs > .specsplice-tabs {
+	padding-inline: var(--vscode-spacing-size120);
+}
+
+.specsplice-inspector-tabs > .specsplice-tab-panels {
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.specsplice-inspector-tab-content {
+	padding: var(--vscode-spacing-size160);
+}
+
+.specsplice-shell .specsplice-inspector-tab-content > button.specsplice-menu-action-primary {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+}
+
+.specsplice-inspector-tab-content > .specsplice-menu-section:first-child {
+	padding-block-start: 0;
+}
+
+.specsplice-inspector-empty {
+	margin: 0 0 var(--vscode-spacing-size120);
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label1);
+	line-height: 1.5;
+}
+
+.specsplice-inspector-members {
+	width: 100%;
+	border-collapse: collapse;
+	margin-block-end: var(--vscode-spacing-size120);
+	font-size: var(--vscode-fontSize-label1);
+	table-layout: fixed;
+}
+
+.specsplice-inspector-members th,
+.specsplice-inspector-members td {
+	padding: var(--vscode-spacing-size80);
+	text-align: start;
+	vertical-align: top;
+	overflow-wrap: anywhere;
+	border-block-end: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+}
+
+.specsplice-inspector-members th {
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-body2);
+	font-weight: var(--vscode-fontWeight-regular);
+}
+
+.specsplice-inspector-members td:last-child {
+	color: var(--vscode-descriptionForeground);
+}
+
+.specsplice-inspector-members tbody th {
+	color: var(--vscode-editor-foreground);
+	font-size: var(--vscode-fontSize-label1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-inspector-member-properties > span {
+	display: block;
+	line-height: 1.5;
+}
+
+.specsplice-inspector-member-key {
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.specsplice-inspector-footer {
+	flex-shrink: 0;
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+	border-block-start: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+}
+
+.specsplice-inspector-footer .specsplice-menu-section-title {
+	font-size: var(--vscode-fontSize-body2);
+	padding-block-end: var(--vscode-spacing-size40);
+}
+
+.specsplice-inspector-footer .specsplice-menu-section {
+	padding-block: 0;
+}
+
+.specsplice-canvas-mode .specsplice-inspector-tabbed > .specsplice-inspector-footer {
+	max-height: 45%;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.specsplice-shell .specsplice-diagram-menu {
+	display: flex;
+	flex-direction: column;
+	height: min(560px, var(--specsplice-canvas-menu-max-height, 65vh));
+	padding: 0;
+	overflow: hidden;
+}
+
+.specsplice-shell .specsplice-floating-menu > .specsplice-options > .specsplice-diagram-menu {
+	display: flex;
+	width: min(384px, calc(100cqw - 24px));
+	padding: 0;
+	overflow: hidden;
+}
+
+.specsplice-shell .specsplice-diagram-menu > .specsplice-menu-header {
+	flex-shrink: 0;
+	padding: var(--vscode-spacing-size120) var(--vscode-spacing-size160);
+}
+
+.specsplice-diagram-tabs {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.specsplice-diagram-tabs > .specsplice-tabs {
+	padding-inline: var(--vscode-spacing-size80);
+}
+
+.specsplice-diagram-tabs > .specsplice-tab-panels {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.specsplice-diagram-tabs .specsplice-tab-panel {
+	padding: var(--vscode-spacing-size120);
+}
+
+.specsplice-diagram-menu > .specsplice-menu-disclosure {
+	flex-shrink: 0;
+	max-height: 45%;
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size80);
+	border-block-start: var(--vscode-strokeThickness) solid var(--vscode-panel-border);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.specsplice-shell .specsplice-editing > .specsplice-options {
+	position: relative;
+}
+
+.specsplice-shell .specsplice-editing > .specsplice-options > .specsplice-diagram-menu {
+	position: absolute;
+	z-index: 10;
+	top: 100%;
+	left: 0;
+	width: min(384px, calc(100cqw - 24px));
+	max-height: 65vh;
+	background: var(--vscode-editorWidget-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-panel-border));
+	border-radius: var(--vscode-cornerRadius-large);
+	box-shadow: 0 4px 16px var(--vscode-widget-shadow);
+}
+
+.specsplice-shell .specsplice-options:not([open]) > .specsplice-diagram-menu {
+	display: none;
+}
+
+@media (max-height: 600px) {
+	.specsplice-inspector-tabbed > .specsplice-menu-header {
+		max-height: 28%;
+		padding: var(--vscode-spacing-size120);
+		padding-inline-end: var(--vscode-spacing-size400);
+		overflow-y: auto;
+	}
+
+	.specsplice-canvas-mode .specsplice-inspector-tabbed .specsplice-menu-header h2 {
+		font-size: var(--vscode-fontSize-heading3);
+	}
+
+	.specsplice-canvas-mode .specsplice-inspector-tabbed > .specsplice-inspector-footer {
+		max-height: 25%;
+	}
+
+	.specsplice-inspector-tab-content {
+		padding: var(--vscode-spacing-size120);
+	}
+}
+
+@media (pointer: coarse) {
+	.specsplice-shell .specsplice-tabs > button[role="tab"] {
+		min-height: calc(var(--vscode-spacing-size400) + var(--vscode-spacing-size40));
+	}
+}

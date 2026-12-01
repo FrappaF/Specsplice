@@ -485,6 +485,6 @@ import './contrib/editTelemetry/browser/editTelemetry.contribution.js';
 import './contrib/opener/browser/opener.contribution.js';
 
 // Specsplice project shell and semantic model boundary
-import './contrib/ordito/browser/ordito.contribution.js';
+import './contrib/specsplice/browser/specsplice.contribution.js';
 
 //#endregion

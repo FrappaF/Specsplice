@@ -19,7 +19,7 @@
 	],
 	"workbench": [
 		{
-			"name": "vs/workbench/contrib/ordito",
+			"name": "vs/workbench/contrib/specsplice",
 			"project": "vscode-workbench"
 		},
 		{

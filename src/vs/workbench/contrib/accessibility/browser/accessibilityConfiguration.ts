@@ -42,7 +42,7 @@ export const enum ViewDimUnfocusedOpacityProperties {
 }
 
 export const enum AccessibilityVerbositySettingId {
-	Ordito = 'accessibility.verbosity.ordito',
+	Specsplice = 'accessibility.verbosity.specsplice',
 	Terminal = 'accessibility.verbosity.terminal',
 	DiffEditor = 'accessibility.verbosity.diffEditor',
 	MultiDiffEditorFileList = 'accessibility.verbosity.multiDiffEditorFileList',
@@ -145,8 +145,8 @@ const configuration: IConfigurationNode = {
 	...accessibilityConfigurationNodeBase,
 	scope: ConfigurationScope.RESOURCE,
 	properties: {
-		[AccessibilityVerbositySettingId.Ordito]: {
-			description: localize('verbosity.ordito.description', "Provide information about accessibility help and the text version of Specsplice diagrams when the visual workbench is focused."),
+		[AccessibilityVerbositySettingId.Specsplice]: {
+			description: localize('verbosity.specsplice.description', "Provide information about accessibility help and the text version of Specsplice diagrams when the visual workbench is focused."),
 			...baseVerbosityProperty
 		},
 		[AccessibilityVerbositySettingId.Terminal]: {
@@ -1106,13 +1106,13 @@ export class DynamicSpeechAccessibilityConfiguration extends Disposable implemen
 }
 
 Registry.as<IConfigurationMigrationRegistry>(WorkbenchExtensions.ConfigurationMigration)
-	.registerConfigurationMigrations([{
-		key: 'accessibility.verbosity.ade',
-		migrateFn: (value, accessor) => [
-			[AccessibilityVerbositySettingId.Ordito, { value: accessor(AccessibilityVerbositySettingId.Ordito) ?? value }],
-			['accessibility.verbosity.ade', { value: undefined }],
-		]
-	}]);
+	.registerConfigurationMigrations(['accessibility.verbosity.ordito', 'accessibility.verbosity.ade'].map(key => ({
+		key,
+		migrateFn: (value, accessor) => accessor(AccessibilityVerbositySettingId.Specsplice) === undefined &&
+			(key === 'accessibility.verbosity.ordito' || accessor('accessibility.verbosity.ordito') === undefined)
+			? [[AccessibilityVerbositySettingId.Specsplice, { value }], [key, { value: undefined }]]
+			: [[key, { value: undefined }]]
+	})));
 
 Registry.as<IConfigurationMigrationRegistry>(WorkbenchExtensions.ConfigurationMigration)
 	.registerConfigurationMigrations([{

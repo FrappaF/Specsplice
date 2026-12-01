@@ -136,7 +136,7 @@ function f(x: number, y: string): void { }
 
 ### Code Quality
 
-- Use the repository's MIT license for Ordito code. Preserve the notices for unchanged upstream code and third-party dependencies.
+- Use the repository's MIT license for Specsplice code. Preserve the notices for unchanged upstream code and third-party dependencies.
 - Prefer `async` and `await` over `Promise` and `then` calls
 - All user facing messages must be localized using the applicable localization framework (for example `nls.localize()` method)
 - Don't add tests to the wrong test suite (e.g., adding to end of file instead of inside relevant suite)

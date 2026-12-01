@@ -221,5 +221,5 @@ import './contrib/keybindings/electron-browser/systemWideKeybindings.contributio
 export { main } from './electron-browser/desktop.main.js';
 
 // Native deterministic code bridge.
-import './contrib/ordito/electron-browser/orditoCodeService.js';
-import './contrib/ordito/electron-browser/orditoAiService.js';
+import './contrib/specsplice/electron-browser/specspliceCodeService.js';
+import './contrib/specsplice/electron-browser/specspliceAiService.js';

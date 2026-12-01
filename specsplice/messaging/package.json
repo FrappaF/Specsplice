@@ -1,0 +1,23 @@
+{
+	"name": "specsplice-messaging",
+	"private": true,
+	"version": "0.0.1",
+	"type": "module",
+	"engines": {
+		"node": ">=24.22.1 <25"
+	},
+	"scripts": {
+		"check": "tsc --project tsconfig.json",
+		"test": "node --test test/*.test.mjs",
+		"test:broker": "node --test test/broker.test.mjs"
+	},
+	"dependencies": {
+		"nats": "2.29.3",
+		"proper-lockfile": "4.1.2"
+	},
+	"devDependencies": {
+		"typescript": "6.0.2",
+		"@types/node": "24.10.1",
+		"@types/proper-lockfile": "4.1.4"
+	}
+}

@@ -1,6 +1,6 @@
 # Contributing to Specsplice
 
-Follow the [development guide](ordito/docs/fork-development.md) to set up your clone and start Specsplice. The [architecture overview](ordito/docs/architecture.md) shows where the domain, workbench and Node.js tools live.
+Follow the [development guide](specsplice/docs/fork-development.md) to set up your clone and start Specsplice. The [architecture overview](specsplice/docs/architecture.md) shows where the domain, workbench and Node.js tools live.
 
 ## Report a problem
 
@@ -8,4 +8,4 @@ Search the [Specsplice issues](https://github.com/FrappaF/Specsplice/issues) fir
 
 ## Propose a change
 
-Create a branch for your change. Use the Node.js version in [`.nvmrc`](.nvmrc) and run the [checks relevant to your change](ordito/docs/fork-development.md#verify-a-change). In your pull request, describe the problem, what the change does and how you verified it.
+Create a branch for your change. Use the Node.js version in [`.nvmrc`](.nvmrc) and run the [checks relevant to your change](specsplice/docs/fork-development.md#verify-a-change). In your pull request, describe the problem, what the change does and how you verified it.
