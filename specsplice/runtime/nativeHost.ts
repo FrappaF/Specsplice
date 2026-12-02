@@ -132,6 +132,7 @@ export function createCodeEngine(provider?: StructuredProvider, runtime: { elect
 							phase: state.phase,
 							nextFeatureId: state.nextFeatureId,
 							nextTaskId: state.nextTaskId,
+							...(checkpoint === 'diagrams' ? { activePlanItem: state.plan?.items.find(item => item.id === state.nextTaskId), activeTask: state.tasks.find(task => task.id === state.nextTaskId) } : {}),
 							blockers: state.batch?.blockers.slice(0, 12) ?? [],
 							...checkpointFailures,
 						} : {

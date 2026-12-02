@@ -7,6 +7,8 @@ import { test } from 'node:test';
 const { createCodeEngine } = await import('../../runtime/nativeHost.ts');
 const { executeDiagramExploration, readExplorationSession } = await import('../diagramSession.ts');
 const { active } = await import('../../runtime/projectStore.ts');
+const { contentHash } = await import('../../runtime/sourceChanges.ts');
+const { canonicalJson } = await import('../../../src/vs/workbench/contrib/specsplice/common/modelSerialization.ts');
 const { maximumDiagramExplorationBudget } = await import('../../../src/vs/workbench/contrib/specsplice/common/diagramExplorationBudget.ts');
 const { emptyFoundation } = await import('../../../src/vs/workbench/contrib/specsplice/common/modelFoundation.ts');
 
@@ -345,6 +347,175 @@ test('one provider checkpoint cannot read or advance the next feature phase', as
 		['specsplice_feature_catalog', 'discovery-turn', 'complete'],
 		['specsplice_project_inspect', 'planning-turn', 'complete']
 	]);
+});
+
+/** A descriptive C4 project with canonical source evidence, but no authored blueprint. */
+async function c4SystemFixture(t) {
+	const f = await featureFixture(t, { architecture: 'empty' });
+	const evidenceIds = f.purchase.evidenceIds;
+	const overview = { ...f.plan('containers', 'Purchase system containers'), viewKind: 'c4Container' };
+	const detail = { ...f.plan('components', 'Purchase API components', [overview.id]), viewKind: 'c4Component', parentId: overview.id };
+	const unrelated = f.plan('runtime', 'Other Runtime Responsibilities');
+	await f.tool('specsplice_feature_catalog', { features: [] });
+	await f.tool('specsplice_diagram_plan', { items: [overview, detail, unrelated] });
+	const element = (ref: string, element: object) => ({ kind: 'element', ref, element, evidenceIds });
+	const ownership = (ref: string, ownerId: string, elementId: string) => ({ kind: 'ownership', ref, ownerId, elementId, role: 'architecture' });
+	const view = (item, ref: string, elementIds: string[], subjectId?: string) => ({ kind: 'view', ref, name: item.name, viewKind: item.viewKind, intent: item.intent, elementIds, relationIds: [], ...(subjectId ? { subjectId, contextIds: [] } : {}) });
+	const overviewCommands = (scoped = true, owned = true) => [
+		element('@system', { kind: 'system', name: 'Purchase System', scope: 'governed' }),
+		element('@api', { kind: 'container', name: 'Purchase API', runtimeKind: 'service' }),
+		...(owned ? [ownership('@api-owner', '@system', '@api')] : []),
+		view(overview, '@view', ['@system', '@api'], scoped ? '@system' : undefined)
+	];
+	const detailCommands = (api: string, owned = true) => [
+		element('@module', { kind: 'component', name: 'Purchase Module' }),
+		...(owned ? [ownership('@module-owner', api, '@module')] : []),
+		view(detail, '@view', [api, '@module'], api)
+	];
+	const finish = async (taskId: string, proposalId: string, commands: object[]) => {
+		const draft = await f.tool('specsplice_model_propose', f.proposal(taskId, proposalId, commands, evidenceIds));
+		assert.equal(draft.status, 'ready');
+		await f.tool('specsplice_view_preview', { proposalId });
+		await f.tool('specsplice_task_update', f.update(taskId, 'ready', proposalId));
+		return draft;
+	};
+	return { ...f, evidenceIds, overview, detail, unrelated, element, ownership, view, overviewCommands, detailCommands, finish };
+}
+
+test('ordinary descriptive C4 tasks validate scope and architecture before accepting ready drafts', async t => {
+	const f = await c4SystemFixture(t);
+	await f.tool('specsplice_task_update', f.update(f.overview.id, 'running'));
+	const unscoped = await f.call('specsplice_model_propose', f.proposal(f.overview.id, 'unscoped-overview', f.overviewCommands(false), f.evidenceIds));
+	assert.equal(unscoped.diagnostics[0].code, 'mandatoryC4ScopeRequired');
+	const withoutContext = f.overviewCommands().map(command => {
+		if (command.kind !== 'view') { return command; }
+		const { contextIds, ...rest } = command as ReturnType<typeof f.view>;
+		return rest;
+	});
+	assert.equal((await f.call('specsplice_model_propose', f.proposal(f.overview.id, 'implicit-context', withoutContext, f.evidenceIds))).diagnostics[0].code, 'mandatoryC4ScopeRequired');
+	const unowned = await f.call('specsplice_model_propose', f.proposal(f.overview.id, 'unowned-overview', f.overviewCommands(true, false), f.evidenceIds));
+	assert.match(unowned.diagnostics[0].code, /^mandatoryC4DiagramIncomplete:.*mandatoryC4ArchitectureMissing/);
+	const pending = await readExplorationSession(f.root, f.opened.sessionId);
+	assert.deepEqual([pending.tasks[0].status, pending.tasks[0].proposalId, pending.proposals.length], ['running', undefined, 0]);
+	const parent = await f.finish(f.overview.id, 'valid-overview', f.overviewCommands());
+	const apiId = parent.aliases['@api'];
+	await f.tool('specsplice_task_update', f.update(f.detail.id, 'running'));
+	const unownedModule = await f.call('specsplice_model_propose', f.proposal(f.detail.id, 'unowned-components', f.detailCommands(apiId, false), f.evidenceIds));
+	assert.match(unownedModule.diagnostics[0].code, /^mandatoryC4DiagramIncomplete:.*mandatoryC4ArchitectureMissing/);
+	await f.finish(f.detail.id, 'valid-components', f.detailCommands(apiId));
+	const status = (await f.request({ action: 'status' })).data;
+	assert.deepEqual([status.nextTaskId, status.tasks.map(task => task.status), status.plan.items.filter(item => item.requiredC4)], [f.unrelated.id, ['ready', 'ready', 'queued'], []]);
+});
+
+test('running legacy C4 checkpoint directs a previewed but invalid linked draft to repair', async t => {
+	const f = await c4SystemFixture(t);
+	await f.tool('specsplice_task_update', f.update(f.overview.id, 'running'));
+	const draft = await f.tool('specsplice_model_propose', f.proposal(f.overview.id, 'interrupted-overview', f.overviewCommands(), f.evidenceIds));
+	await f.tool('specsplice_view_preview', { proposalId: draft.proposalId });
+	const sessionFile = join(f.root, '.ordito', 'exploration', f.opened.sessionId + '.json');
+	const session = await readExplorationSession(f.root, f.opened.sessionId);
+	const oldProposal = session.proposals.find(proposal => proposal.id === draft.proposalId)!;
+	// v0.3.1 could prepare and preview C4 drafts without the required descriptive scope.
+	const view = oldProposal.patch.find(patch => patch.id === draft.aliases['@view'])!.value as { subjectId?: string; contextIds?: string[] };
+	delete view.subjectId;
+	delete view.contextIds;
+	oldProposal.patch = oldProposal.patch.filter(patch => patch.id !== draft.aliases['@api-owner']);
+	await writeFile(sessionFile, JSON.stringify(session));
+	const resumed = await f.request({ action: 'open' });
+	const checkpoint = { phase: resumed.data.phase, nextTaskId: resumed.data.nextTaskId, toolCalls: resumed.data.usage.toolCalls, readBytes: resumed.data.usage.readBytes };
+	const call = (tool: string, args: object = {}) => f.request({ action: 'tool', tool, arguments: args, checkpoint, turnId: 'resume-interrupted-c4' });
+	const inspected = await call('specsplice_project_inspect');
+	const { task, requiredAction } = inspected.data.exploration;
+	assert.deepEqual([inspected.diagnostics, task.status, task.proposalId, task.previewedProposalId, requiredAction.tool, requiredAction.proposalId, requiredAction.validationFailure], [[], 'running', draft.proposalId, draft.proposalId, 'specsplice_model_propose', draft.proposalId, 'mandatoryC4ScopeRequired']);
+	assert.equal((await call('specsplice_task_update', f.update(f.overview.id, 'ready', draft.proposalId))).diagnostics[0].code, 'mandatoryC4ScopeRequired');
+	const repaired = await call('specsplice_model_propose', {
+		...f.proposal(f.overview.id, 'repaired-interrupted-overview', f.overviewCommands(), f.evidenceIds, draft.proposalId), baseSemanticRevision: inspected.semanticRevision
+	});
+	assert.deepEqual([repaired.diagnostics, repaired.data.status, repaired.data.aliases], [[], 'ready', draft.aliases]);
+	assert.deepEqual((await call('specsplice_view_preview', { proposalId: repaired.data.proposalId })).diagnostics, []);
+	const advanced = await call('specsplice_task_update', f.update(f.overview.id, 'ready', repaired.data.proposalId));
+	assert.deepEqual([advanced.diagnostics, advanced.data], [[], { checkpointComplete: true, phase: 'diagrams', nextTaskId: f.detail.id }]);
+});
+
+test('saved legacy C4 coverage repair reuses the existing view and preserves completed diagram checkpoints', async t => {
+	const f = await c4SystemFixture(t);
+	await f.tool('specsplice_task_update', f.update(f.overview.id, 'running'));
+	const parent = await f.finish(f.overview.id, 'legacy-overview', f.overviewCommands());
+	const { '@system': systemId, '@api': apiId, '@view': overviewViewId } = parent.aliases;
+	await f.tool('specsplice_task_update', f.update(f.detail.id, 'running'));
+	const detail = await f.finish(f.detail.id, 'legacy-components', f.detailCommands(apiId));
+	await f.tool('specsplice_task_update', f.update(f.unrelated.id, 'running'));
+	const unrelated = await f.finish(f.unrelated.id, 'legacy-runtime', [f.element('@resource', { kind: 'resource', name: 'Other Runtime Resource' }), f.view(f.unrelated, '@view', ['@resource'])]);
+	const sessionFile = join(f.root, '.ordito', 'exploration', f.opened.sessionId + '.json');
+	const session = await readExplorationSession(f.root, f.opened.sessionId);
+	// Reproduce the v0.3.1 journal: visually valid drafts with a system not marked governed
+	// and a container not linked to the system. Neither later draft reads the system or ownership.
+	const parentProposal = session.proposals.find(proposal => proposal.id === 'legacy-overview')!;
+	delete (parentProposal.patch.find(patch => patch.collection === 'elements' && patch.id === systemId)!.value as { scope?: string }).scope;
+	parentProposal.patch = parentProposal.patch.filter(patch => patch.id !== parent.aliases['@api-owner']);
+	const repair = { ...f.overview, id: 'required-c4-' + contentHash('c4Container:architecture'), name: 'purchase-project Containers', intent: 'Complete the mandatory C4 architecture', requiredC4: true as const };
+	const redundant = { ...f.plan('required-c4-' + contentHash('c4Component:' + apiId), f.detail.name), viewKind: 'c4Component' as const, intent: 'Complete the mandatory C4 components', requiredC4: true as const, requiredC4SubjectId: apiId };
+	session.plan!.items.push(repair, redundant);
+	session.plan!.revision = contentHash(canonicalJson(session.plan!.items));
+	session.tasks.push({ ...f.update(repair.id, 'running'), intent: repair.intent }, { ...f.update(redundant.id, 'queued'), intent: redundant.intent });
+	await writeFile(sessionFile, JSON.stringify(session));
+
+	const reopened = await f.request({ action: 'open' });
+	const task = reopened.data.plan.items.find(item => item.id === repair.id);
+	assert.deepEqual([reopened.data.phase, reopened.data.nextTaskId, task.name, task.requiredC4ViewId, reopened.data.tasks.slice(0, 3).map(task => task.status)], ['diagrams', repair.id, f.overview.name, overviewViewId, ['ready', 'ready', 'ready']]);
+	const checkpoint = { phase: reopened.data.phase, nextTaskId: repair.id, toolCalls: reopened.data.usage.toolCalls, readBytes: reopened.data.usage.readBytes };
+	const call = (tool: string, args: object = {}) => f.request({ action: 'tool', tool, arguments: args, checkpoint, turnId: 'recover-legacy-c4' });
+	const inspected = await call('specsplice_project_inspect');
+	assert.deepEqual(inspected.diagnostics, []);
+	assert.deepEqual([inspected.data.exploration.task.id, inspected.data.exploration.requiredAction.tool], [repair.id, 'specsplice_model_propose']);
+	const previousPreview = await call('specsplice_view_preview', { proposalId: 'legacy-overview' });
+	assert.deepEqual([previousPreview.diagnostics, previousPreview.data.checkpoint.countsForActiveTask, previousPreview.data.checkpoint.tool], [[], false, 'specsplice_model_propose']);
+	const wrongReceipt = await call('specsplice_task_update', f.update(repair.id, 'ready', 'legacy-overview'));
+	assert.equal(wrongReceipt.diagnostics[0].code, 'plannedProposalNotReady');
+	assert.match((wrongReceipt.diagnostics[0] as { action: string }).action, /fresh specsplice_model_propose/);
+	const afterRejection = await readExplorationSession(f.root, f.opened.sessionId);
+	const current = afterRejection.tasks.find(task => task.id === repair.id)!;
+	assert.deepEqual([current.status, current.proposalId, current.previewedProposalId], ['running', undefined, undefined]);
+
+	const repairCommands = (viewId: string) => [f.element(systemId, { kind: 'system', name: 'Purchase System', scope: 'governed' }), f.ownership('@restoredOwner', systemId, apiId), f.view(task, viewId, [systemId, apiId], systemId)];
+	const proposeRepair = (proposalId: string, viewId: string) => call('specsplice_model_propose', {
+		taskId: repair.id, proposalId, baseSemanticRevision: inspected.semanticRevision, readEvidenceIds: f.evidenceIds, readObjectIds: [], queryIds: [], commands: repairCommands(viewId)
+	});
+	assert.equal((await proposeRepair('duplicate-overview', '@duplicate')).diagnostics[0].code, 'mandatoryC4ViewMismatch');
+	const repaired = await proposeRepair('repaired-overview', overviewViewId);
+	assert.deepEqual([repaired.diagnostics, repaired.data.status], [[], 'ready']);
+	const preview = await call('specsplice_view_preview', { proposalId: 'repaired-overview' });
+	assert.deepEqual([preview.diagnostics, preview.data.views.map(view => view.view.id)], [[], [overviewViewId]]);
+	const advanced = await call('specsplice_task_update', f.update(repair.id, 'ready', 'repaired-overview'));
+	assert.deepEqual([advanced.diagnostics, advanced.data], [[], { checkpointComplete: true, phase: 'audit' }]);
+	const resumed = await f.request({ action: 'open' });
+	assert.deepEqual(resumed.data.tasks.map(task => [task.id, task.status, task.proposalId]), [
+		[f.overview.id, 'ready', 'legacy-overview'], [f.detail.id, 'ready', 'legacy-components'], [f.unrelated.id, 'ready', 'legacy-runtime'], [repair.id, 'ready', 'repaired-overview'], [redundant.id, 'cancelled', undefined]
+	]);
+	assert.ok(!resumed.data.batch.blockers.some(blocker => blocker.startsWith('mandatoryC4')));
+	const review = await f.request({ action: 'review' });
+	assert.deepEqual(review.data.proposal.views.map(view => view.id).sort(), [overviewViewId, detail.aliases['@view'], unrelated.aliases['@view']].sort());
+	assert.deepEqual(review.data.proposal.views.find(view => view.id === overviewViewId).nodes, parentProposal.patch.find(patch => patch.id === overviewViewId)!.value.nodes);
+
+	// Finish the independent audit and publish all three canonical views in one transaction.
+	const auditCheckpoint = { phase: 'audit', toolCalls: resumed.data.usage.toolCalls, readBytes: resumed.data.usage.readBytes };
+	const audit = async (tool: string, args: object = {}) => {
+		const result = await f.request({ action: 'tool', tool, arguments: args, checkpoint: auditCheckpoint, turnId: 'audit-repaired-c4' });
+		assert.deepEqual(result.diagnostics, []);
+		return result.data;
+	};
+	const inventory = await audit('specsplice_audit_inventory');
+	for (const { id: viewId } of inventory.views) { await audit('specsplice_audit_diagram', { viewId }); }
+	for (const { file, revision } of inventory.files.items) { await audit('specsplice_source_read', { file, revision }); }
+	await audit('specsplice_audit_reuse');
+	await audit('specsplice_audit_submit', { summary: 'Architecture scope and canonical views verified', findings: [] });
+	const ready = await f.request({ action: 'review' });
+	assert.equal(ready.data.proposal.status, 'ready');
+	const published = await f.request({ action: 'publishAll', reviewId: ready.data.reviewId });
+	const model = JSON.parse(await readFile(join(published.data.snapshot, 'model.ordito.json'), 'utf8'));
+	assert.deepEqual(model.views.map(view => view.id).sort(), [overviewViewId, detail.aliases['@view'], unrelated.aliases['@view']].sort());
+	assert.deepEqual(model.semantics.elements.find(element => element.id === systemId).scope, 'governed');
+	assert.ok(model.foundation.ownership.some(owner => owner.ownerId === systemId && owner.elementId === apiId && owner.role === 'architecture'));
 });
 
 test('a C4 detail checkpoint resumes from the staged container overview and repairs the scope without duplicating identities', async t => {

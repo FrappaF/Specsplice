@@ -91,7 +91,7 @@ export interface CodeDiagramExploration {
 	auditReport?: CodeDiagramAuditReport;
 	featureCatalog?: { revision: string; features: { id: string; name: string; description: string; evidenceIds: string[]; dependsOn: string[]; elementId?: string }[] };
 	featurePlans?: { featureId?: string; gaps: string[] }[];
-	plan?: { revision: string; items: { id: string; name: string; viewKind: import('./modelTypes.js').ModelView['kind']; intent: string; rationale: string; parentId?: string; featureId?: string; dependsOn: string[] }[] };
+	plan?: { revision: string; items: { id: string; name: string; viewKind: import('./modelTypes.js').ModelView['kind']; intent: string; rationale: string; parentId?: string; featureId?: string; dependsOn: string[]; requiredC4?: true; requiredC4ViewId?: string }[] };
 	batch?: { blockers: string[] };
 	budgetStatus?: { exhausted: string[] };
 	budgetWindow?: { started: number; measuredAt: number; elapsedMs: number; remainingMs: number };

@@ -96,6 +96,23 @@ test('checkpoint and conversation requests use the right provider effort or inhe
 	}
 });
 
+test('resuming a mandatory C4 checkpoint tells the provider to repair the existing view with a new linked proposal', async () => {
+	const context = { phase: 'diagrams', nextTaskId: 'required-c4-architecture', recentValidationFailures: [{ tool: 'specsplice_task_update', diagnostics: ['plannedProposalNotReady'] }] };
+	await runDiagramChat('/project', config, [{ role: 'user', text: 'Continue the saved diagram' }], { command: 'node', args: ['adapter'] }, undefined, async (_executable, args, _cwd, options) => {
+		if (args[0] === 'mcp') { return emptyServerList; }
+		const prompt = options!.input!;
+		assert.match(prompt, /"nextTaskId":"required-c4-architecture"/);
+		assert.match(prompt, /"diagnostics":\["plannedProposalNotReady"\]/);
+		assert.match(prompt, /taskId = nextTaskId and a fresh proposalId/);
+		assert.match(prompt, /canonical view ID as the view command ref, not the proposalId or task ID/);
+		assert.match(prompt, /Omit supersedes for a new task/);
+		assert.match(prompt, /If the active item specifies requiredC4ViewId, use that ID as the view command ref/);
+		assert.match(prompt, /successful preview of another task’s proposal does not complete this task or repair C4 coverage/);
+		await writeFile(args[args.indexOf('--output-last-message') + 1], 'Repaired');
+		return { code: 0, stdout: '{"type":"turn.completed"}\n', stderr: '' };
+	}, undefined, undefined, context, 'diagrams');
+});
+
 test('disabled requests or oversized conversations do not start a provider process', async () => {
 	const runner = async () => { assert.fail('provider must not start'); };
 	await assert.rejects(runDiagramChat('/project', { ...config, maxCalls: 0 }, [{ role: 'user', text: 'Generate' }], undefined, undefined, runner), /disabled/);

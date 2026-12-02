@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DiagramPlanItem } from '../diagramPlanning.ts';
 import type { Diagram, DiagramInterpretation } from '../diagramImport.ts';
-const { diagramSessionInstruction, diagramViewCatalog } = await import('../../../src/vs/workbench/contrib/specsplice/common/diagramTools.ts');
+const { diagramSessionInstruction, diagramToolDefinitions, diagramViewCatalog } = await import('../../../src/vs/workbench/contrib/specsplice/common/diagramTools.ts');
 const { diagramCheckpointInstruction, specializedDiagramCheckpointInstruction } = await import('../diagramCheckpoint.ts');
 const { diagramPlanningInstruction, diagramViewInstruction, validateDiagramPlan, validatePlannedDiagram } = await import('../diagramPlanning.ts');
 
@@ -19,6 +19,25 @@ test('generation, checkpoint, audit and repair instructions require populated C4
 	assert.match(diagramSessionInstruction, /subjectId/);
 	assert.match(diagramCheckpointInstruction, /tool-owned mandatory C4 tasks may appear/);
 	assert.match(diagramViewCatalog.find(view => view.kind === 'c4Component')!.requirements.join(' '), /every owned container/);
+});
+
+test('mandatory C4 completion reuses the view identity without borrowing a completed task proposal', () => {
+	const propose = diagramToolDefinitions.find(tool => tool.name === 'specsplice_model_propose')!.description;
+	const preview = diagramToolDefinitions.find(tool => tool.name === 'specsplice_view_preview')!.description;
+	const update = diagramToolDefinitions.find(tool => tool.name === 'specsplice_task_update')!.description;
+	for (const instruction of [diagramCheckpointInstruction, diagramSessionInstruction, propose]) {
+		assert.match(instruction, /fresh proposalId/);
+		assert.match(instruction, /canonical view ID as the view command ref/);
+		assert.match(instruction, /requiredC4ViewId/);
+		assert.match(instruction, /active task/);
+		assert.match(instruction, /exactly/);
+		assert.match(instruction, /supersede/);
+	}
+	assert.match(diagramCheckpointInstruction, /requiredAction from specsplice_project_inspect/);
+	assert.match(diagramCheckpointInstruction, /If the active task has no proposalId.*specsplice_model_propose/);
+	assert.match(diagramCheckpointInstruction, /If plannedProposalNotReady occurs.*create its missing linked proposal/);
+	assert.match(preview, /previewing another task’s proposal does not count/);
+	assert.match(update, /if it has no linked proposal, create one with specsplice_model_propose before retrying ready/);
 });
 
 function fixture() {

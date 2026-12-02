@@ -52,6 +52,10 @@ function draftReady(task: DiagramTask | undefined): boolean {
 	return task?.status === 'ready' || task?.status === 'applied';
 }
 
+function redundantCoverageRepair(item: DiagramPlanItem, task: DiagramTask | undefined): boolean {
+	return !!item.requiredC4 && task?.status === 'cancelled' && !task.proposalId && task.gaps.includes('mandatoryC4CoverageSatisfiedOrSubjectOutOfScope');
+}
+
 function taskStatus(task: DiagramTask | undefined, current: boolean, running: boolean): { label: string; tone: Stage['tone'] } {
 	switch (task?.status) {
 		case 'applied': return { label: localize('specsplice.explore.applied', "Applied"), tone: 'success' };
@@ -96,7 +100,7 @@ export class SpecspliceCodebaseExploration {
 		const issue = running ? undefined : this.ai.diagramExplorationIssue;
 		const items = exploration?.plan?.items ?? [];
 		const tasks = new Map(exploration?.tasks.map(task => [task.id, task]));
-		const prepared = items.filter(item => draftReady(tasks.get(item.id))).length;
+		const prepared = items.filter(item => !item.requiredC4ViewId && draftReady(tasks.get(item.id))).length;
 		const preparingDiagrams = items.length > 0 || !!exploration?.phase && exploration.phase !== 'discovery';
 		const currentStep = phase === 'applied' ? steps.length : phase === 'review' || exploration?.phase === 'review' ? 3 : preparingDiagrams ? 2 : 1;
 
@@ -167,7 +171,7 @@ export class SpecspliceCodebaseExploration {
 		if (phase === 'applied') { return { title: localize('specsplice.explore.allApplied', "All Diagram Changes Applied"), icon: Codicon.check, tone: 'success' }; }
 		if (clarification) { return { title: localize('specsplice.explore.clarification', "Clarification Needed"), description: clarification, icon: Codicon.commentDiscussion, tone: 'attention' }; }
 		if (phase === 'review' && exploration && !running) {
-			const count = exploration.proposals.filter(proposal => proposal.status === 'ready').reduce((sum, proposal) => sum + proposal.views.length, 0);
+			const count = new Set(exploration.proposals.filter(proposal => proposal.status === 'ready').flatMap(proposal => proposal.views.map(view => view.id))).size;
 			return {
 				title: localize('specsplice.explore.stage.review', "Diagrams ready for review"),
 				description: count === 1 ? localize('specsplice.explore.reviewOneDraft', "1 diagram draft to review before applying.") : localize('specsplice.explore.reviewDrafts', "{0} diagram drafts to review before applying.", count),
@@ -231,7 +235,7 @@ export class SpecspliceCodebaseExploration {
 			const done = scope.filter(item => draftReady(tasks.get(item.id))).length;
 			progress.max = scope.length;
 			progress.value = done;
-			const label = localize('specsplice.explore.scopeProgress', "{0} of {1} diagrams prepared in this scope", done, scope.length);
+			const label = scope.some(item => item.requiredC4) ? localize('specsplice.explore.scopeCoverageProgress', "{0} of {1} steps complete in this scope", done, scope.length) : localize('specsplice.explore.scopeProgress', "{0} of {1} diagrams prepared in this scope", done, scope.length);
 			progress.setAttribute('aria-valuetext', label);
 			dom.append(parent, dom.$('p.specsplice-explore-progress-label')).textContent = label;
 		}
@@ -242,12 +246,15 @@ export class SpecspliceCodebaseExploration {
 		const counts = [];
 		if (features) { counts.push(features.length === 1 ? localize('specsplice.explore.oneFeature', "1 feature") : localize('specsplice.explore.featureCount', "{0} features", features.length)); }
 		const included = items.filter(item => tasks.get(item.id)?.status !== 'cancelled');
-		if (included.length) { counts.push(localize('specsplice.explore.planProgress', "{0}/{1} drafts", included.filter(item => draftReady(tasks.get(item.id))).length, included.length)); }
+		const drafts = included.filter(item => !item.requiredC4);
+		const coverage = included.filter(item => item.requiredC4);
+		if (drafts.length) { counts.push(localize('specsplice.explore.planProgress', "{0}/{1} drafts", drafts.filter(item => draftReady(tasks.get(item.id))).length, drafts.length)); }
+		if (coverage.length) { counts.push(localize('specsplice.explore.coverageProgress', "{0}/{1} coverage tasks", coverage.filter(item => draftReady(tasks.get(item.id))).length, coverage.length)); }
 		const plan = this.disclosure(parent, features ? localize('specsplice.explore.featurePlan', "Features and Diagram Plan") : localize('specsplice.explore.plan', "Diagram Plan"), features ? 'exploration-feature-plan' : 'exploration-plan', Codicon.listTree, counts.join(' · '));
 		const system = { id: undefined, name: localize('specsplice.explore.systemScope', "System Overview"), description: '' };
 		for (const group of [system, ...(features ?? [])]) {
 			const groupPlan = exploration.featurePlans?.find(entry => entry.featureId === group.id);
-			const groupItems = features ? items.filter(item => item.featureId === group.id) : items;
+			const groupItems = items.filter(item => !item.requiredC4 && (!features || item.featureId === group.id));
 			if (!group.id && !groupPlan && !groupItems.length) { continue; }
 			const section = dom.append(plan, dom.$('section.specsplice-explore-plan-group'));
 			if (features) { dom.append(section, dom.$('h3')).textContent = group.name; }
@@ -255,23 +262,39 @@ export class SpecspliceCodebaseExploration {
 			if (groupItems.length) {
 				const list = dom.append(section, dom.$('ul.specsplice-explore-views'));
 				for (const item of groupItems) {
-					const task = tasks.get(item.id);
-					const row = dom.append(list, dom.$('li'));
-					const main = dom.append(row, dom.$('div.specsplice-explore-view'));
-					prependSpecspliceIcon(main, diagramIcon(item.viewKind));
-					const name = dom.append(main, dom.$('span'));
-					name.textContent = item.name;
-					dom.append(main, dom.$('small')).textContent = viewLabels[item.viewKind];
-					const status = taskStatus(task, item.id === exploration.nextTaskId, running);
-					dom.append(main, dom.$('span.specsplice-explore-tag', { 'data-tone': status.tone })).textContent = status.label;
-					const parentItem = items.find(candidate => candidate.id === item.parentId);
-					if (parentItem) { dom.append(row, dom.$('p')).textContent = localize('specsplice.explore.planParent', "Detail of {0}", parentItem.name); }
-					const proposal = exploration.proposals.find(entry => entry.id === task?.proposalId);
-					if (proposal) { this.renderDiagnostics(row, proposal); }
+					this.renderPlanItem(list, exploration, item, items, tasks.get(item.id), running);
 				}
 			} else if (!groupPlan) { dom.append(section, dom.$('p')).textContent = localize('specsplice.explore.featurePlanPending', "Diagram Plan Pending"); }
 			for (const gap of groupPlan?.gaps ?? []) { dom.append(section, dom.$('p.specsplice-explore-notice')).textContent = gap; }
 		}
+		const repairs = items.filter(item => item.requiredC4);
+		if (repairs.length) {
+			const section = dom.append(plan, dom.$('section.specsplice-explore-plan-group'));
+			dom.append(section, dom.$('h3')).textContent = localize('specsplice.explore.c4CoverageRepairs', "C4 Coverage Repairs");
+			dom.append(section, dom.$('p')).textContent = localize('specsplice.explore.c4CoverageExplanation', "These tasks complete required architectural coverage, updating existing diagrams whenever possible.");
+			const remaining = repairs.filter(item => !redundantCoverageRepair(item, tasks.get(item.id)));
+			if (remaining.length) {
+				const list = dom.append(section, dom.$('ul.specsplice-explore-views'));
+				for (const item of remaining) { this.renderPlanItem(list, exploration, item, items, tasks.get(item.id), running); }
+			}
+			const redundant = repairs.length - remaining.length;
+			if (redundant) { dom.append(section, dom.$('p')).textContent = redundant === 1 ? localize('specsplice.explore.coverageRedundantOne', "1 redundant coverage task is no longer needed.") : localize('specsplice.explore.coverageRedundant', "{0} redundant coverage tasks are no longer needed.", redundant); }
+		}
+	}
+
+	private renderPlanItem(list: HTMLElement, exploration: CodeDiagramExploration, item: DiagramPlanItem, items: readonly DiagramPlanItem[], task: DiagramTask | undefined, running: boolean): void {
+		const row = dom.append(list, dom.$('li'));
+		const main = dom.append(row, dom.$('div.specsplice-explore-view'));
+		prependSpecspliceIcon(main, item.requiredC4 ? Codicon.tools : diagramIcon(item.viewKind));
+		dom.append(main, dom.$('span')).textContent = item.name;
+		dom.append(main, dom.$('small')).textContent = viewLabels[item.viewKind];
+		const status = taskStatus(task, item.id === exploration.nextTaskId, running);
+		dom.append(main, dom.$('span.specsplice-explore-tag', { 'data-tone': status.tone })).textContent = item.requiredC4 && task?.status === 'ready' ? localize('specsplice.explore.coveragePrepared', "Repair Prepared") : status.label;
+		if (item.requiredC4ViewId) { dom.append(row, dom.$('p')).textContent = localize('specsplice.explore.coverageExistingView', "Updates an existing diagram."); }
+		const parentItem = items.find(candidate => candidate.id === item.parentId);
+		if (parentItem) { dom.append(row, dom.$('p')).textContent = localize('specsplice.explore.planParent', "Detail of {0}", parentItem.name); }
+		const proposal = exploration.proposals.find(entry => entry.id === task?.proposalId);
+		if (proposal) { this.renderDiagnostics(row, proposal); }
 	}
 
 	private renderActivity(parent: HTMLElement, exploration: CodeDiagramExploration, busy: boolean): void {

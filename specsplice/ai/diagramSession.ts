@@ -147,12 +147,37 @@ function sessionSummary(session: DiagramExplorationSession, blockers: string[]) 
 	return { sessionId: session.id, model: session.model, workflow: session.workflow, ...featureSessionSummary(session), ...(checkpointFailures.length ? { checkpointFailures } : {}), plan: session.plan, batch: session.workflow === 'project' ? { blockers: [...blockers, ...projectBlockers(session)] } : undefined, budget: session.budget, budgetWindow: { started: session.created, measuredAt, elapsedMs, remainingMs: Math.max(0, session.budget.maxDurationMs - elapsedMs) }, usage: session.usage, budgetStatus: { exhausted: [session.usage.toolCalls >= session.budget.maxToolCalls ? 'calls' : '', session.usage.readBytes >= session.budget.maxReadBytes ? 'bytes' : '', elapsedMs >= session.budget.maxDurationMs ? 'duration' : '', session.usage.turnsObservable && session.usage.modelTurns.length >= session.budget.maxModelTurns ? 'turns' : ''].filter(Boolean) }, tasks: session.tasks, proposals: allProposals(session).filter(proposal => !proposal.supersededBy && !proposal.excludedByPlan && !proposal.discardedReason).map(proposal => ({ id: proposal.id, status: proposal.status, diagnostics: proposal.diagnostics, views: proposal.patch.filter(patch => patch.collection === 'views' && patch.value !== null).map(patch => patch.value) })), instruction: diagramSessionInstruction };
 }
 
+/** Only the proposal linked to the active task can advance its checkpoint, even when repairing an existing view. */
+function checkpointRequiredAction(task: ExplorationTask, proposal: Pick<DiagramProposal, 'status'> | undefined, validationFailure?: string) {
+	const taskId = task.id;
+	const proposalId = task.proposalId;
+	if (task.status !== 'running') {
+		return { tool: 'specsplice_task_update', taskId, instruction: 'Mark this task running before preparing or resuming its draft.' };
+	}
+	if (!proposalId || proposal?.status !== 'ready' || validationFailure) {
+		return { tool: 'specsplice_model_propose', taskId, ...(proposalId ? { proposalId } : {}), ...(validationFailure ? { validationFailure } : {}), instruction: proposalId ? 'Replace this task’s linked proposal with a fresh proposalId using supersedes. Keep canonical view and element IDs.' : 'Submit a NEW proposalId with this taskId. Reuse the existing canonical view ID when repairing a view, not the proposalId of a completed task. Do not supersede another task’s proposal.' };
+	}
+	if (task.previewedProposalId !== proposalId) {
+		return { tool: 'specsplice_view_preview', taskId, proposalId, instruction: 'Preview this task’s linked proposal and address its diagnostics.' };
+	}
+	return { tool: 'specsplice_task_update', taskId, proposalId, instruction: 'Mark this task ready with its linked, successfully previewed proposalId.' };
+}
+
 /** A fresh provider turn sees the active plan and compact canonical references to earlier work. */
 function checkpointInspection(session: DiagramExplorationSession, summary: ReturnType<typeof sessionSummary>, model: SemanticModelV4) {
 	const stage = featureStage(session);
 	const currentFeature = session.featureCatalog?.features.find(feature => feature.id === stage.nextFeatureId);
 	const task = session.tasks.find(task => task.id === stage.nextTaskId);
 	const item = session.plan?.items.find(item => item.id === stage.nextTaskId);
+	const draft = task?.proposalId ? summary.proposals.find(proposal => proposal.id === task.proposalId) : undefined;
+	// An interrupted legacy task may have a ready, previewed draft that predates the
+	// C4 scope checks. Direct it to repair instead of repeating a rejected ready update.
+	let validationFailure: string | undefined;
+	if (item && draft?.status === 'ready' && (item.viewKind === 'c4Container' || item.viewKind === 'c4Component')) {
+		const proposal = session.proposals.find(entry => entry.id === draft.id)!;
+		try { validateFeatureProposal(model, session.featureCatalog!, item, proposal); }
+		catch (error) { validationFailure = error instanceof Error ? error.message : 'invalidC4Draft'; }
+	}
 	// Plan IDs identify tasks, not semantic objects. Supply the canonical views of completed
 	// prerequisites so a detail view can reuse the correct subject from its parent draft.
 	const prerequisites = [...new Set([...(item?.parentId ? [item.parentId] : []), ...item?.dependsOn ?? []])].slice(0, 12).flatMap(taskId => {
@@ -166,7 +191,7 @@ function checkpointInspection(session: DiagramExplorationSession, summary: Retur
 		...stage, currentFeature,
 		features: session.featureCatalog?.features.map(({ id, name, dependsOn, elementId }) => ({ id, name, dependsOn, elementId })),
 		plan: session.plan?.items.map(item => item.id === stage.nextTaskId ? item : { id: item.id, name: item.name, viewKind: item.viewKind, featureId: item.featureId }),
-		task, draft: task?.proposalId ? summary.proposals.find(proposal => proposal.id === task.proposalId) : undefined, prerequisites,
+		task, draft, ...(task ? { requiredAction: checkpointRequiredAction(task, draft, validationFailure) } : {}), prerequisites,
 		reusableObjects: { elements: model.semantics.elements.length, relations: model.semantics.relations.length },
 		blockers: summary.batch?.blockers.slice(0, 12), budgetStatus: summary.budgetStatus, checkpointFailures: summary.checkpointFailures
 	};
@@ -311,11 +336,37 @@ function validateFeatureProposal(model: SemanticModelV4, catalog: DiagramFeature
 	if (!view || view.name !== item.name || view.kind !== item.viewKind) { throw new Error('plannedProposalScopeMismatch'); }
 	if (item.requiredC4) {
 		if (item.requiredC4SubjectId && view.subjectId !== item.requiredC4SubjectId) { throw new Error('mandatoryC4SubjectMismatch'); }
-		if (proposal.status !== 'ready') { return; }
-		const missing = getMandatoryC4Coverage(candidate).filter(gap => gap.viewKind === view.kind && (!gap.subjectId || gap.subjectId === view.subjectId));
-		if (missing.length) { throw new Error('mandatoryC4DiagramIncomplete:' + missing.map(gap => gap.code).join(',')); }
-		return;
+		if (item.requiredC4ViewId && view.id !== item.requiredC4ViewId) { throw new Error('mandatoryC4ViewMismatch'); }
 	}
+	// Descriptive source models have no blueprint, so the blueprint contract does not
+	// validate C4 scope. Validate each new C4 draft here, not every historical draft on
+	// resume: legacy incomplete diagrams must remain replayable and repairable.
+	if (proposal.status === 'ready' && (view.kind === 'c4Container' || view.kind === 'c4Component')) {
+		if (!view.subjectId || !view.contextIds || !view.nodes.some(node => node.elementId === view.subjectId)) { throw new Error('mandatoryC4ScopeRequired'); }
+		const subject = candidate.semantics.elements.find(element => element.id === view.subjectId);
+		if (view.kind === 'c4Container' ? subject?.kind !== 'system' || subject.scope !== 'governed' : subject?.kind !== 'container') { throw new Error('mandatoryC4DiagramIncomplete:mandatoryC4ArchitectureMissing'); }
+		const owners = new Map(candidate.foundation.ownership.filter(entry => entry.role === 'architecture').map(entry => [entry.elementId, entry.ownerId]));
+		if (view.kind === 'c4Component') {
+			const visited = new Set([view.subjectId]);
+			let ownerId = owners.get(view.subjectId), system: SemanticElement | undefined;
+			while (ownerId && !visited.has(ownerId)) {
+				visited.add(ownerId);
+				const owner = candidate.semantics.elements.find(element => element.id === ownerId);
+				if (owner?.kind === 'system') { system = owner; break; }
+				ownerId = owners.get(ownerId);
+			}
+			if (system?.scope !== 'governed') { throw new Error('mandatoryC4DiagramIncomplete:mandatoryC4ArchitectureMissing'); }
+		}
+		if (view.nodes.some(node => node.elementId !== view.subjectId && !view.contextIds!.includes(node.elementId) && owners.get(node.elementId) !== view.subjectId)) { throw new Error('mandatoryC4DiagramIncomplete:mandatoryC4ArchitectureMissing'); }
+		if (item.requiredC4 || !item.featureId) {
+			// Evaluate this particular shared view, so an older complete sibling cannot
+			// mask an incomplete overview. Feature details may show a narrower scope.
+			const scoped = { ...candidate, views: candidate.views.filter(entry => entry.kind !== view.kind || entry.subjectId !== view.subjectId || entry.id === view.id) };
+			const missing = getMandatoryC4Coverage(scoped).filter(gap => gap.viewKind === view.kind && (!gap.subjectId || gap.subjectId === view.subjectId));
+			if (missing.length) { throw new Error('mandatoryC4DiagramIncomplete:' + [...new Set(missing.map(gap => gap.code))].join(',')); }
+		}
+	}
+	if (item.requiredC4) { return; }
 	if (!item.featureId) {
 		if (view.featureId) { throw new Error('plannedProposalScopeMismatch'); }
 		return;
@@ -346,6 +397,11 @@ function reopenAffectedTasks(state: CodeImport, session: DiagramExplorationSessi
 	}
 }
 
+class CheckpointProposalError extends Error {
+	readonly requirement: string;
+	constructor(code: string, requirement: string) { super(code); this.requirement = requirement; }
+}
+
 function verifyTaskProgress(session: DiagramExplorationSession, task: ExplorationTask, item: DiagramPlanItem): void {
 	const stage = featureStage(session);
 	if (stage.phase === 'discovery') { throw new Error('featureCatalogRequired'); }
@@ -356,8 +412,14 @@ function verifyTaskProgress(session: DiagramExplorationSession, task: Exploratio
 		return;
 	}
 	if (item.id !== stage.nextTaskId) { throw new Error('diagramTaskOutOfOrder:' + (stage.nextTaskId ?? 'none')); }
-	if (task.proposalId && task.proposalId !== previous.proposalId) { throw new Error('plannedProposalNotReady'); }
-	if (task.status === 'ready' && (!task.proposalId || previous.previewedProposalId !== task.proposalId)) { throw new Error('plannedProposalNotPreviewed'); }
+	if (task.proposalId && task.proposalId !== previous.proposalId) {
+		if (item.requiredC4) { throw new CheckpointProposalError('plannedProposalNotReady', previous.proposalId ? `Use this task’s linked proposalId ${previous.proposalId}, not another task’s proposal.` : 'Create a fresh specsplice_model_propose with the active taskId, reusing the canonical view ID, not another task’s proposalId.'); }
+		throw new Error('plannedProposalNotReady');
+	}
+	if (task.status === 'ready' && (!task.proposalId || previous.previewedProposalId !== task.proposalId)) {
+		if (item.requiredC4) { throw new CheckpointProposalError('plannedProposalNotPreviewed', task.proposalId ? `Preview this task’s linked proposalId ${task.proposalId} before marking it ready.` : 'Create and preview a proposal linked to this task before marking it ready.'); }
+		throw new Error('plannedProposalNotPreviewed');
+	}
 }
 const transitions: Record<TaskState, TaskState[]> = {
 	queued: ['running', 'cancelled'], running: ['waitingContext', 'waitingUser', 'blocked', 'ready', 'cancelled'], waitingContext: ['running', 'blocked', 'cancelled'], waitingUser: ['running', 'cancelled'], blocked: ['running', 'cancelled'], ready: ['running', 'applied', 'cancelled'], applied: ['running'], cancelled: ['queued']
@@ -573,6 +635,7 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 			const code = error instanceof Error ? error.message : 'toolFailure';
 			const recovery = error instanceof ExplorationSourceRangeError
 				? { range: error.range, action: 'Use these UTF-16 bounds, or omit start/end for an initial bounded read; then follow nextStart and requestedEnd.' }
+				: error instanceof CheckpointProposalError ? { requirement: error.requirement, action: error.requirement }
 				: { action: /^authoredScenario(?:Projection)?Conflict:/.test(code) ? 'Preserve the authored behavior and view binding. Report differences with the code as gaps.' : 'Correct this request or refresh evidence; accepted proposals are preserved.' };
 			result = envelope({}, [{ code, recoverable: true, ...recovery }]);
 			// A rejected call keeps its receipt and usage, without the tool's tentative changes.
@@ -742,13 +805,16 @@ async function dispatchTool(tool: string, value: object, state: CodeImport, mode
 	if (tool === 'specsplice_view_preview') {
 		const input = value as { proposalId: string; cursor?: string; limit?: number }, proposal = session.proposals.find(entry => entry.id === input.proposalId);
 		if (!proposal) { throw new Error('unknownProposal'); }
-		if (proposal.status === 'invalid') { return { proposalId: proposal.id, status: 'invalid', aliases: proposal.aliases, diagnostics: proposal.diagnostics, diff: explorationPage(proposal.patch.map(patch => ({ collection: patch.collection, id: patch.id, before: patch.before === null ? null : JSON.parse(patch.before), after: patch.value })), proposal.fingerprint, { proposalId: proposal.id }, input.cursor, input.limit ?? 12) }; }
+		const activeTask = session.featureWorkflow ? session.tasks.find(task => task.id === featureStage(session).nextTaskId) : undefined;
+		const activeItem = session.plan?.items.find(item => item.id === activeTask?.id);
+		const unrelated = activeTask && activeItem?.requiredC4 && activeTask.proposalId !== proposal.id ? { checkpoint: { countsForActiveTask: false, ...checkpointRequiredAction(activeTask, session.proposals.find(entry => entry.id === activeTask.proposalId)) } } : {};
+		if (proposal.status === 'invalid') { return { proposalId: proposal.id, status: 'invalid', aliases: proposal.aliases, diagnostics: proposal.diagnostics, diff: explorationPage(proposal.patch.map(patch => ({ collection: patch.collection, id: patch.id, before: patch.before === null ? null : JSON.parse(patch.before), after: patch.value })), proposal.fingerprint, { proposalId: proposal.id }, input.cursor, input.limit ?? 12), ...unrelated }; }
 		await verifyProposal(state, session, proposal);
 		const candidate = proposal.status === 'applied' ? model : applyDiagramProposal(model, proposal);
 		const preview = await previewDiagramProposal(state, candidate, session, proposal, input);
-		const task = session.featureWorkflow ? session.tasks.find(task => task.id === featureStage(session).nextTaskId && task.status === 'running' && task.proposalId === proposal.id) : undefined;
+		const task = activeTask?.status === 'running' && activeTask.proposalId === proposal.id ? activeTask : undefined;
 		if (task && preview.views.length && preview.views.every(view => view.readiness.reviewable && !view.quality.some(diagnostic => diagnostic.severity === 'error'))) { task.previewedProposalId = proposal.id; }
-		return preview;
+		return { ...preview, ...unrelated };
 	}
 	if (tool === 'specsplice_feature_catalog') { return (await saveFeatureCatalog(state, model, session, (value as { features: DiagramFeature[] }).features))!; }
 	if (tool === 'specsplice_diagram_plan') {
@@ -779,11 +845,18 @@ async function dispatchTool(tool: string, value: object, state: CodeImport, mode
 			if (['running', 'ready'].includes(task.status) && [...item.dependsOn, ...(item.parentId ? [item.parentId] : [])].some(id => !session.tasks.some(task => task.id === id && ['ready', 'applied'].includes(task.status)))) { throw new Error('plannedDependencyNotReady'); }
 			if (task.status === 'ready') {
 				const proposal = projectDrafts(session.proposals).find(entry => entry.id === task.proposalId);
-				if (!proposal || proposal.status !== 'ready' || !proposal.patch.some(patch => patch.collection === 'views' && (patch.value as { kind?: string; name?: string } | null)?.kind === item.viewKind && (patch.value as { name?: string }).name === item.name)) { throw new Error('plannedProposalNotReady'); }
+				if (!proposal || proposal.status !== 'ready' || !proposal.patch.some(patch => patch.collection === 'views' && (patch.value as { kind?: string; name?: string } | null)?.kind === item.viewKind && (patch.value as { name?: string }).name === item.name)) {
+					if (item.requiredC4) { throw new CheckpointProposalError('plannedProposalNotReady', 'Prepare a ready proposal linked to this task with the planned view name and kind. Reuse the canonical view ID, not another task’s proposal.'); }
+					throw new Error('plannedProposalNotReady');
+				}
 				if (item.requiredC4 && !session.featureWorkflow) { validateFeatureProposal(model, session.featureCatalog ?? { revision: '', features: [] }, item, proposal); }
 				if (session.featureWorkflow) {
 					await verifyProposal(state, session, proposal);
-					validateFeatureProposal(model, session.featureCatalog!, item, proposal);
+					try { validateFeatureProposal(model, session.featureCatalog!, item, proposal); }
+					catch (error) {
+						if (error instanceof Error && (item.viewKind === 'c4Container' || item.viewKind === 'c4Component')) { throw new CheckpointProposalError(error.message, `Repair this task’s linked proposal with a fresh proposalId and supersedes ${proposal.id}. Preserve canonical IDs and correct the C4 subject, ownership and coverage before previewing.`); }
+						throw error;
+					}
 					const features = session.featureCatalog!.features;
 					const feature = features.find(feature => feature.id === item.featureId);
 					if (feature && !feature.elementId) {
