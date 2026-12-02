@@ -55,6 +55,7 @@ type ToolResult<Data> = Omit<DiagramExplorationResult, 'data'> & { data: Data };
 
 /** Body of the temporary CLI. Its only project interaction goes through the production MCP child. */
 async function fakeProvider(Client: typeof McpClient, StdioClientTransport: typeof McpTransport) {
+	if (process.argv[2] === 'mcp') { process.stdout.write('[]'); return; }
 	let input = '';
 	for await (const chunk of process.stdin) { input += chunk; }
 	const requestMarker = '\nTask request:\n';
@@ -202,6 +203,8 @@ test('Marketplace overview resumes its saved preview after a provider deadline',
 		config: JSON.stringify({ version: 1, provider: 'codex', connection: 'cli', executable, model: 'fixture-local', timeoutMs: 300_000, maxContextBytes: 262144, maxCalls: 1 }),
 		messages: [{ role: 'user', text: JSON.stringify(task) }],
 	}), signal, event => { progress.push(event); onProgress?.(event); }));
+	// The profile inspection consumes part of the checkpoint's time allowance.
+	const matchesDeadline = (delay: number | undefined, minutes: number) => delay !== undefined && delay <= minutes * 60_000 && delay > minutes * 60_000 - 15_000;
 	const observeTimers = async (action: () => Promise<CodeDiagramCheckpointResult>) => {
 		const timers = t.mock.method(globalThis, 'setTimeout');
 		try { return { result: await action(), delays: timers.mock.calls.map(call => call.arguments[1]) }; }
@@ -218,7 +221,7 @@ test('Marketplace overview resumes its saved preview after a provider deadline',
 	try {
 		await Promise.race([previewed.promise, stalled.then(() => assert.fail('Expected an overview preview before the provider deadline'))]);
 		// Trigger the scheduled total deadline directly, without also expiring the shorter idle timer.
-		const deadline = timers.mock.calls.find(call => call.arguments[1] === 20 * 60_000);
+		const deadline = timers.mock.calls.find(call => matchesDeadline(call.arguments[1], 20));
 		assert.ok(deadline, 'Expected a 20-minute checkpoint deadline');
 		deadline.arguments[0]();
 		interrupted = await stalled;
@@ -242,7 +245,7 @@ test('Marketplace overview resumes its saved preview after a provider deadline',
 	const rejected = await call('tool', { tool: 'specsplice_task_update', arguments: { id: overview.id, intent: overview.intent, status: 'ready', gaps: [], proposalId: 'missing-proposal' }, checkpoint: { phase: 'diagrams', nextTaskId: overview.id, toolCalls: saved.usage.toolCalls, readBytes: saved.usage.readBytes }, turnId: 'rejected-checkpoint' });
 	assert.deepEqual(rejected.diagnostics.map(diagnostic => (diagnostic as { code: string }).code), ['plannedProposalNotReady']);
 	const { result: resumed, delays: resumedDelays } = await observeTimers(() => run('system-resumed', { id: overview.id, intent: overview.intent, proposalId: overviewTask.proposalId, resume: true }, 7));
-	assert.ok(resumedDelays.includes(7 * 60_000), 'Expected the configured seven-minute deadline');
+	assert.ok(resumedDelays.some(delay => matchesDeadline(delay, 7)), 'Expected the configured seven-minute deadline');
 	const resumedState = await call<CodeDiagramExploration>('status');
 	assert.deepEqual([
 		resumed.text, resumedState.data.phase, resumedState.data.nextFeatureId,

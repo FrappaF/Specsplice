@@ -7,6 +7,7 @@ import { test } from 'node:test';
 const { createCodeEngine } = await import('../../runtime/nativeHost.ts');
 const { executeDiagramExploration, readExplorationSession } = await import('../diagramSession.ts');
 const { active } = await import('../../runtime/projectStore.ts');
+const { maximumDiagramExplorationBudget } = await import('../../../src/vs/workbench/contrib/specsplice/common/diagramExplorationBudget.ts');
 const { emptyFoundation } = await import('../../../src/vs/workbench/contrib/specsplice/common/modelFoundation.ts');
 
 const baselineViewIds = ['architecture.containers', 'architecture.components'];
@@ -311,6 +312,18 @@ test('feature generation cannot advance a structure-only shared plan to audit wi
 	await assert.rejects(f.request({ action: 'publishAll', reviewId: review.data.reviewId }), /projectNotReady/);
 });
 
+test('a resumed provider checkpoint can consume the last call of a large exploration budget', async t => {
+	const f = await featureFixture(t);
+	const session = await readExplorationSession(f.root, f.opened.sessionId);
+	session.budget.maxToolCalls = maximumDiagramExplorationBudget.maxToolCalls;
+	session.usage.toolCalls = session.budget.maxToolCalls - 1;
+	await writeFile(join(f.root, '.ordito', 'exploration', session.id + '.json'), JSON.stringify(session));
+	const call = (toolCalls: number) => f.request({ action: 'tool', tool: 'specsplice_project_inspect', arguments: {}, turnId: 'resumed', checkpoint: { phase: 'discovery', toolCalls, readBytes: session.usage.readBytes } });
+	const last = await call(session.usage.toolCalls);
+	assert.deepEqual(last.diagnostics, []);
+	assert.equal((await call(session.budget.maxToolCalls)).diagnostics[0].code, 'sessionBudgetExhausted');
+});
+
 test('one provider checkpoint cannot read or advance the next feature phase', async t => {
 	const f = await featureFixture(t);
 	const start = (await f.request({ action: 'status' })).data;
@@ -542,6 +555,8 @@ test('feature diagrams share stable identities and all audit findings are repair
 	const unrelatedRepair = await repairStore('specsplice_audit_repair', {
 		findingId: findings[0].id, resolution: 'Changed the stock diagram intent.', proposals: [{ proposalId: 'audit-unrelated-stock', baseSemanticRevision: reopenedAudit.semanticRevision, readEvidenceIds: findings[0].evidenceIds, queryIds: [], commands: [
 			{ kind: 'view', ref: stockViewId, name: stock.name, viewKind: stock.viewKind, intent: 'Describe available stock', elementIds: [storeId], relationIds: [] },
+		] }, { proposalId: 'audit-resave-purchase', baseSemanticRevision: reopenedAudit.semanticRevision, readEvidenceIds: findings[0].evidenceIds, queryIds: [], commands: [
+			{ kind: 'view', ref: purchaseViewId, name: purchase.name, viewKind: purchase.viewKind, intent: purchase.intent, elementIds: [storeId], relationIds: [] },
 		] }],
 	});
 	assert.equal(unrelatedRepair.diagnostics[0].code, 'diagramAuditCorrectionUnrelated');

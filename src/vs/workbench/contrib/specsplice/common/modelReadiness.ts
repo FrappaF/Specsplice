@@ -1,4 +1,4 @@
-import { modelObjects } from './modelFoundation.js';
+import { modelObjects, readModelField } from './modelFoundation.js';
 import { validateSemanticModel, validateSemanticShape } from './modelValidation.js';
 import { type ElementKind, type ModelDiagnostic, type ModelFoundation, type ModelReference, type SemanticModel, type SemanticModelV4 } from './modelTypes.js';
 import { validateModelMessaging } from './modelMessaging.js';
@@ -308,16 +308,6 @@ export function getScopeObjectKeys(model: SemanticModelV4, scope: Set<string>): 
 		if (key.startsWith('type:')) { const type = f.types.find(type => `type:${type.id}` === key); for (const field of type?.fields ?? []) { add('field', field.id); if (field.typeId) { add('type', field.typeId); } } if (type?.itemTypeId) { add('type', type.itemTypeId); } if (type?.targetTypeId) { add('type', type.targetTypeId); } }
 	}
 	return keys;
-}
-
-/** JSON Pointer traversal uses own properties and never interprets labels as instructions. */
-function readModelField(value: object | undefined, pointer: string): object | string | number | boolean | null | undefined {
-	let current: unknown = value;
-	for (const token of pointer.slice(1).split('/').map(token => token.replaceAll('~1', '/').replaceAll('~0', '~'))) {
-		if (!current || typeof current !== 'object' || !Object.hasOwn(current, token)) { return undefined; }
-		current = (current as Record<string, unknown>)[token];
-	}
-	return current as object | string | number | boolean | null | undefined;
 }
 
 /** Operations and fields are valid generation targets without becoming duplicate element definitions. */

@@ -3,7 +3,7 @@ import { lstat, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ErrorObject } from 'ajv';
-import { active, atomicJson, lock, managed, snapshotId } from '../runtime/projectStore.ts';
+import { active, atomicJson, atomicText, lock, managed, snapshotId } from '../runtime/projectStore.ts';
 import { projectMetadataPath } from '../runtime/projectPaths.ts';
 import { readSnapshot, writeSnapshot, type ImportSnapshot } from '../code-import/snapshot.ts';
 import { importCode, type CodeImport } from '../code-import/importCode.ts';
@@ -16,7 +16,7 @@ import { applyDiagramProposal, diagramModelRevision, proposeDiagramModel, type D
 import { migrateSemanticModelToV5 } from '../../src/vs/workbench/contrib/specsplice/common/modelMigration.ts';
 import { canonicalJson } from '../../src/vs/workbench/contrib/specsplice/common/modelSerialization.ts';
 import { emptyFoundation, isSourceEvidenceModel } from '../../src/vs/workbench/contrib/specsplice/common/modelFoundation.ts';
-import { type EvidenceRecord, type ModelAssertion, type ModelView, type SemanticElement, type SemanticModelV4 } from '../../src/vs/workbench/contrib/specsplice/common/modelTypes.ts';
+import { type EvidenceRecord, type ModelView, type SemanticElement, type SemanticModelV4 } from '../../src/vs/workbench/contrib/specsplice/common/modelTypes.ts';
 import { lookupDiagramElements, type DiagramElementLookup } from '../../src/vs/workbench/contrib/specsplice/common/diagramIdentity.ts';
 import { projectDescriptiveActivity } from '../../src/vs/workbench/contrib/specsplice/common/descriptiveActivity.ts';
 import { explorationReadiness } from '../../src/vs/workbench/contrib/specsplice/common/modelExploration.ts';
@@ -234,13 +234,18 @@ async function sessionPath(root: string, id: string): Promise<string> {
 	if (!snapshotId(id)) { throw new Error('invalidSessionId'); }
 	return join(await managed(root, 'exploration'), id + '.json');
 }
+const maxSessionBytes = 16 * 1024 * 1024;
+function serializeSession(session: DiagramExplorationSession): string {
+	const content = JSON.stringify(session) + '\n';
+	if (Buffer.byteLength(content) > maxSessionBytes) { throw new Error('sessionStorageLimit'); }
+	return content;
+}
 async function save(session: DiagramExplorationSession): Promise<void> {
-	if (Buffer.byteLength(JSON.stringify(session)) > 16 * 1024 * 1024) { throw new Error('sessionStorageLimit'); }
-	await atomicJson(await sessionPath(session.root, session.id), session);
+	await atomicText(await sessionPath(session.root, session.id), serializeSession(session));
 }
 export async function readExplorationSession(root: string, id: string): Promise<DiagramExplorationSession> {
 	const path = await sessionPath(root, id), info = await lstat(path);
-	if (!info.isFile() || info.isSymbolicLink() || info.size > 16 * 1024 * 1024 || await realpath(path) !== path) { throw new Error('invalidSessionArtifact'); }
+	if (!info.isFile() || info.isSymbolicLink() || info.size > maxSessionBytes || await realpath(path) !== path) { throw new Error('invalidSessionArtifact'); }
 	const value = JSON.parse(await readFile(path, 'utf8')) as DiagramExplorationSession;
 	if (value.version !== 2 || value.id !== id || value.root !== root || !Array.isArray(value.proposals) || !Array.isArray(value.evidence) || !Array.isArray(value.calls)) { throw new Error('invalidSessionArtifact'); }
 	budget(value.budget); return value;
@@ -250,22 +255,25 @@ function architecture(snapshot: ImportSnapshot): SemanticModelV4 {
 	if (isSourceEvidenceModel(snapshot.model) && canonicalJson(snapshot.model) === canonicalJson(snapshot.state.model)) { return { version: 5, id: snapshot.model.id, name: snapshot.model.name, semantics: { elements: [], relations: [] }, views: [], codeMappings: [], verifications: [], foundation: { ...emptyFoundation(), evidence: [] } }; }
 	return migrateSemanticModelToV5(snapshot.model);
 }
-async function verifyEvidence(state: CodeImport, records: EvidenceRecord[]): Promise<void> {
-	for (const entry of records) {
-		if (!isDisclosableSource(entry.file) || !state.files.some(file => file.file === entry.file && file.status !== 'excluded')) { throw new Error('evidenceOutsideScope:' + entry.id); }
-		const source = await sourceFile(state.sourceRoot, entry.file);
-		if (contentHash(source.content) !== entry.revision || entry.end > source.content.length) { throw new Error('staleEvidence:' + entry.id); }
-	}
-}
 async function verifyProposal(state: CodeImport, session: DiagramExplorationSession, proposal: DiagramProposal): Promise<void> {
 	await verifyKnownEvidence(state, session, proposal.readEvidenceIds);
 	for (const id of proposal.queryIds) { const query = session.queries.find(entry => entry.id === id); if (!query || query.revision !== indexScopeRevision(state, query.filePrefix)) { throw new Error('staleQuery:' + id); } }
 }
 
 async function verifyKnownEvidence(state: CodeImport, session: DiagramExplorationSession, ids: string[]): Promise<void> {
-	const records = ids.map(id => session.evidence.find(record => record.id === id));
-	if (records.some(record => !record)) { throw new Error('missingEvidence'); }
-	await verifyEvidence(state, records as EvidenceRecord[]);
+	if (!ids.length) { return; }
+	const requested = new Set(ids);
+	const records = session.evidence.filter(record => requested.delete(record.id));
+	if (requested.size) { throw new Error('missingEvidence'); }
+	const included = new Set(state.files.filter(file => file.status !== 'excluded').map(file => file.file));
+	for (const [file, entries] of Map.groupBy(records, record => record.file)) {
+		if (!included.has(file) || !isDisclosableSource(file)) { throw new Error('evidenceOutsideScope:' + entries[0].id); }
+		const { content } = await sourceFile(state.sourceRoot, file);
+		const revision = contentHash(content);
+		for (const entry of entries) {
+			if (entry.revision !== revision || entry.end > content.length) { throw new Error('staleEvidence:' + entry.id); }
+		}
+	}
 }
 
 async function saveFeatureCatalog(state: CodeImport, model: SemanticModelV4, session: DiagramExplorationSession, features: DiagramFeature[]) {
@@ -339,7 +347,6 @@ function reopenAffectedTasks(state: CodeImport, session: DiagramExplorationSessi
 }
 
 function verifyTaskProgress(session: DiagramExplorationSession, task: ExplorationTask, item: DiagramPlanItem): void {
-	if (task.status === 'applied') { throw new Error('taskPublicationRequiresReview'); }
 	const stage = featureStage(session);
 	if (stage.phase === 'discovery') { throw new Error('featureCatalogRequired'); }
 	const previous = session.tasks.find(entry => entry.id === task.id)!;
@@ -413,9 +420,10 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		const state = await refreshExplorationAnalysis(await importCode(root, snapshot.state.projectId, { previous: snapshot.state, signal }), snapshot.state, signal);
 		// A partial semantic index is declared, not upgraded into fabricated calls after a source change.
 		state.analysis.syntaxOnly = snapshot.state.analysis.syntaxOnly ?? false;
-		const queryState = structuredClone(state);
-		for (const file of queryState.files.filter(file => !file.revision && file.status !== 'excluded' && isDisclosableSource(file.file))) {
-			try { const source = await sourceFile(root, file.file); if (!source.content.includes('\0')) { file.revision = contentHash(source.content); } } catch { /* Unavailable files remain explicitly unversioned. */ }
+		const queryState = { ...state, files: [...state.files] };
+		for (const [index, file] of state.files.entries()) {
+			if (file.revision || file.status === 'excluded' || !isDisclosableSource(file.file)) { continue; }
+			try { const source = await sourceFile(root, file.file); if (!source.content.includes('\0')) { queryState.files[index] = { ...file, revision: contentHash(source.content) }; } } catch { /* Unavailable files remain explicitly unversioned. */ }
 		}
 		queryState.revision = contentHash(state.revision + indexScopeRevision(queryState));
 		reopenAffectedTasks(queryState, session, generated.blockedProposalIds);
@@ -427,12 +435,15 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		for (const evidence of model.foundation.evidence ?? []) { if (!session.evidence.some(entry => entry.id === evidence.id)) { session.evidence.push(evidence); } }
 		const capabilities = explorationCapabilities(state);
 		const envelope = (data: object, diagnostics: object[] = []): DiagramExplorationResult => ({ version: 2, sessionId: session.id, sourceRevision: state.revision, indexRevision: queryState.revision, semanticRevision, capabilities, data, diagnostics });
-		const staleEvidence = new Set((model.foundation.evidence ?? []).filter(evidence => queryState.files.find(file => file.file === evidence.file)?.revision !== evidence.revision).map(evidence => evidence.id));
-		const affected = new Set(model.foundation.assertions.filter(assertion => assertion.evidenceIds?.some(id => staleEvidence.has(id))).map(assertion => assertion.subject.id));
-		for (const occurrence of model.foundation.occurrences) { if (occurrence.evidenceIds?.some(id => staleEvidence.has(id))) { affected.add(occurrence.id); } }
-		for (const scenario of model.foundation.interactions) { if (scenario.description?.evidenceIds.some(id => staleEvidence.has(id)) || scenario.occurrenceIds.some(id => affected.has(id))) { affected.add(scenario.id); } }
-		const invalidation = { evidenceIds: [...staleEvidence], objectIds: [...affected], viewIds: model.views.filter(view => view.nodes.some(node => affected.has(node.elementId)) || view.relationIds.some(id => affected.has(id)) || affected.has(view.interactionId ?? '')).map(view => view.id), queryIds: session.queries.filter(query => query.revision !== indexScopeRevision(queryState, query.filePrefix)).map(query => query.id) };
-		const summary = () => ({ ...sessionSummary(session, [...stagingBlockers, ...mandatoryC4Blockers(session, model)]), invalidation, sourceChanged: state.revision !== snapshot.state.revision });
+		const summary = () => {
+			const revisions = new Map(queryState.files.filter(file => file.status !== 'excluded').map(file => [file.file, file.revision]));
+			const staleEvidence = new Set((model.foundation.evidence ?? []).filter(evidence => revisions.get(evidence.file) !== evidence.revision).map(evidence => evidence.id));
+			const affected = new Set(model.foundation.assertions.filter(assertion => assertion.evidenceIds?.some(id => staleEvidence.has(id))).map(assertion => assertion.subject.id));
+			for (const occurrence of model.foundation.occurrences) { if (occurrence.evidenceIds?.some(id => staleEvidence.has(id))) { affected.add(occurrence.id); } }
+			for (const scenario of model.foundation.interactions) { if (scenario.description?.evidenceIds.some(id => staleEvidence.has(id)) || scenario.occurrenceIds.some(id => affected.has(id))) { affected.add(scenario.id); } }
+			const invalidation = { evidenceIds: [...staleEvidence], objectIds: [...affected], viewIds: model.views.filter(view => view.nodes.some(node => affected.has(node.elementId)) || view.relationIds.some(id => affected.has(id)) || affected.has(view.interactionId ?? '')).map(view => view.id), queryIds: session.queries.filter(query => query.revision !== indexScopeRevision(queryState, query.filePrefix)).map(query => query.id) };
+			return { ...sessionSummary(session, [...stagingBlockers, ...mandatoryC4Blockers(session, model)]), invalidation, sourceChanged: state.revision !== snapshot.state.revision };
+		};
 		if (request.action === 'budget') {
 			if (request.budgetIncrease) { extendBudget(session, request.budgetIncrease, Date.now()); }
 			else if (request.budget) { session.budget = budget(request.budget); session.created = Date.now(); }
@@ -522,7 +533,17 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		const auditRevision = scope?.phase === 'audit' ? contentHash(queryState.revision + auditDraftRevision(model)) : undefined;
 		const call: ToolReceipt = { id: callId, fingerprint, tool, turnId: request.turnId, ...(scope ? { checkpoint: scope } : {}), status: 'running', inputBytes: Buffer.byteLength(JSON.stringify(args)), outputBytes: 0 }, started = Date.now();
 		session.calls.push(call); session.usage.toolCalls++; await save(session);
+		const previousBytes = session.usage.readBytes;
+		const recordOutput = (result: DiagramExplorationResult) => {
+			call.outputBytes = Buffer.byteLength(JSON.stringify(result));
+			session.usage.readBytes = previousBytes + call.outputBytes;
+			call.diagnostics = result.diagnostics.map(diagnostic => String((diagnostic as { code?: unknown }).code ?? 'toolFailure'));
+			if (call.diagnostics.length) { call.diagnosticDetails = receiptDiagnosticDetails(result.diagnostics); }
+			call.durationMs = Date.now() - started;
+			return serializeSession(session);
+		};
 		let result: DiagramExplorationResult;
+		let content: string;
 		try {
 			const diagnostics = argumentDiagnostics(tool, args);
 			const auditCoverage = auditRevision && (tool === 'specsplice_audit_submit' || tool === 'specsplice_audit_inventory') ? auditProgress(session, auditRevision) : undefined;
@@ -544,20 +565,21 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 			if (bytes > 128 * 1024 || session.usage.readBytes + bytes > session.budget.maxReadBytes || scope && !auditing && session.usage.readBytes + bytes - scope.readBytes > 512 * 1024) { throw new Error('responseByteBudgetExhausted'); }
 			if (inspection) { call.audit = inspection; }
 			call.status = 'complete';
+			content = recordOutput(result);
 		} catch (error) {
 			Object.assign(session, checkpoint);
+			delete call.audit;
 			call.status = signal?.aborted ? 'interrupted' : 'complete';
 			const code = error instanceof Error ? error.message : 'toolFailure';
 			const recovery = error instanceof ExplorationSourceRangeError
 				? { range: error.range, action: 'Use these UTF-16 bounds, or omit start/end for an initial bounded read; then follow nextStart and requestedEnd.' }
 				: { action: /^authoredScenario(?:Projection)?Conflict:/.test(code) ? 'Preserve the authored behavior and view binding. Report differences with the code as gaps.' : 'Correct this request or refresh evidence; accepted proposals are preserved.' };
 			result = envelope({}, [{ code, recoverable: true, ...recovery }]);
+			// A rejected call keeps its receipt and usage, without the tool's tentative changes.
+			content = recordOutput(result);
 		}
-		// Rejected requests consume calls and returned bytes too. Only the bounded exhaustion response may exceed the remaining data allowance.
-		call.outputBytes = Buffer.byteLength(JSON.stringify(result)); session.usage.readBytes += call.outputBytes;
-		call.diagnostics = result.diagnostics.map(diagnostic => String((diagnostic as { code?: unknown }).code ?? 'toolFailure'));
-		if (call.diagnostics.length) { call.diagnosticDetails = receiptDiagnosticDetails(result.diagnostics); }
-		call.durationMs = Date.now() - started; await save(session); return result;
+		await atomicText(await sessionPath(session.root, session.id), content);
+		return result;
 	});
 }
 
@@ -592,7 +614,7 @@ async function repairAudit(state: CodeImport, model: SemanticModelV4, session: D
 		if (request.baseSemanticRevision !== baseRevision) { throw new Error('staleSemanticRevision'); }
 		if (usedIds.has(request.proposalId)) { throw new Error('proposalIdContentConflict'); }
 		usedIds.add(request.proposalId);
-		const proposal = await proposeDiagramModel(candidate, { ...request, baseSemanticRevision: await diagramModelRevision(candidate), readObjectIds: request.readObjectIds ?? [], readEvidenceIds: [...new Set([...request.readEvidenceIds, ...finding.evidenceIds])] }, session.evidence);
+		const proposal = await proposeDiagramModel(candidate, { ...request, baseSemanticRevision: await diagramModelRevision(candidate), readObjectIds: request.readObjectIds ?? [], readEvidenceIds: [...new Set([...request.readEvidenceIds, ...finding.evidenceIds])] }, session.evidence, undefined, undefined, session.model);
 		if (proposal.status !== 'ready') { throw new Error('diagramAuditCorrectionInvalid:' + proposal.diagnostics.filter(diagnostic => diagnostic.severity === 'error').slice(0, 5).map(diagnostic => [diagnostic.path, ...diagnostic.args].join(':')).join(' · ')); }
 		await verifyProposal(state, session, proposal);
 		candidate = applyDiagramProposal(candidate, proposal);
@@ -602,7 +624,7 @@ async function repairAudit(state: CodeImport, model: SemanticModelV4, session: D
 	if (getMandatoryC4Coverage(candidate).length) { throw new Error('mandatoryC4AuditRepairIncomplete'); }
 	const patches = proposals.flatMap(proposal => proposal.patch);
 	const addsMissingView = finding.category === 'missing' && patches.some(patch => patch.collection === 'views' && patch.before === null && patch.value);
-	if (finding.viewIds.length && !addsMissingView && !auditTouchesViews(model, patches, finding.viewIds)) { throw new Error('diagramAuditCorrectionUnrelated'); }
+	if (finding.viewIds.length && !addsMissingView && !auditTouchesViews(model, candidate, finding.viewIds)) { throw new Error('diagramAuditCorrectionUnrelated'); }
 	for (const view of candidate.views) {
 		if (inspectDiagramQuality(candidate, view).some(diagnostic => diagnostic.severity === 'error')) { throw new Error('diagramGeometryInvalid:' + view.id); }
 	}
@@ -643,12 +665,21 @@ async function dispatchTool(tool: string, value: object, state: CodeImport, mode
 	if (tool === 'specsplice_audit_report') { return { auditReport: session.audit?.report, nextFindingId: featureStage(session).nextFindingId }; }
 	if (tool === 'specsplice_audit_repair') { return repairAudit(state, model, session, value as AuditRepairRequest); }
 	if (tool === 'specsplice_project_inspect') {
-		const input = value as { cursor?: string; limit?: number }, files = state.files.map(file => ({ path: file.file, revision: file.revision ?? null, language: file.language ?? 'text', role: sourceRole(file.file), status: file.status, symbols: file.declarations.length, exclusions: file.diagnostics.map(item => item.code) }));
-		const entrypoints = state.files.filter(file => sourceRole(file.file) === 'runtime' && /(^|\/)(main|index|app|server|cli|__main__)([.\/]|$)/i.test(file.file)).slice(0, 20).map(file => ({ file: file.file, revision: file.revision ?? null, classification: 'candidate' }));
-		const map = [...new Set(state.files.filter(file => file.status !== 'excluded').map(file => file.file.includes('/') ? file.file.split('/')[0] : '.'))].map(directory => ({ directory, files: state.files.filter(file => directory === '.' ? !file.file.includes('/') : file.file.startsWith(directory + '/')).length })).sort((a, b) => b.files - a.files).slice(0, 20);
+		const input = value as { cursor?: string; limit?: number }, files = state.files.map(file => ({ path: file.file, revision: file.status === 'excluded' ? null : file.revision ?? null, language: file.language ?? 'text', role: sourceRole(file.file), status: file.status, symbols: file.declarations.length, exclusions: file.diagnostics.map(item => item.code) }));
+		const entrypoints = files.filter(file => file.status !== 'excluded' && file.role === 'runtime' && /(^|\/)(main|index|app|server|cli|__main__)([.\/]|$)/i.test(file.path)).slice(0, 20).map(file => ({ file: file.path, revision: file.revision, classification: 'candidate' }));
+		const directoryCounts = new Map<string, number>(), includedDirectories = new Set<string>();
+		for (const file of files) {
+			const separator = file.path.indexOf('/');
+			const directory = separator < 0 ? '.' : file.path.slice(0, separator);
+			directoryCounts.set(directory, (directoryCounts.get(directory) ?? 0) + 1);
+			if (file.status !== 'excluded') { includedDirectories.add(directory); }
+		}
+		const map = [...includedDirectories].map(directory => ({ directory, files: directoryCounts.get(directory)! })).sort((a, b) => b.files - a.files).slice(0, 20);
+		const exploredFiles = new Set(session.evidence.map(entry => entry.file));
+		const c4Gaps = getMandatoryC4Coverage(model);
 		const resume = sessionSummary(session, mandatoryC4Blockers(session, model));
 		const exploration = bounded ? checkpointInspection(session, resume, model) : { ...featureSessionSummary(session), plan: resume.plan, tasks: resume.tasks, blockers: resume.batch?.blockers ?? [], budgetStatus: resume.budgetStatus, drafts: resume.proposals.map(proposal => ({ ...proposal, views: proposal.views.map(view => { const value = view as ModelView; return { id: value.id, name: value.name, kind: value.kind, featureId: value.featureId }; }) })) };
-		return { exploration, projectId: state.projectId, proposalGuide: { example: diagramProposalExample, commandKinds: [...commandValidators.keys()] }, viewCapabilities: { catalog: diagramViewCatalog, behavior: ['sequence', 'activity'], descriptiveStates: 'unsupported', viewsPerProposal: 1 }, entrypoints, map, files: explorationPage(files, state.revision, {}, input.cursor, input.limit ?? (bounded ? 15 : undefined)), coverage: { mandatoryC4: { gaps: getMandatoryC4Coverage(model), complete: !getMandatoryC4Coverage(model).length }, inventory: { total: files.length, excluded: files.filter(file => file.status === 'excluded').length }, analyzer: explorationCapabilities(state), understanding: { exploredEvidence: session.evidence.length, unexploredFiles: files.filter(file => !session.evidence.some(entry => entry.file === file.path)).length, complete: false } }, views: explorationPage(model.views.map(({ id, name, kind, featureId }) => ({ id, name, kind, ...(featureId ? { featureId } : {}) })), contentHash(canonicalJson(model.views)), { collection: 'views', id: null, relatedTo: null }, undefined, 20), budget: session.budget, usage: session.usage };
+		return { exploration, projectId: state.projectId, proposalGuide: { example: diagramProposalExample, commandKinds: [...commandValidators.keys()] }, viewCapabilities: { catalog: diagramViewCatalog, behavior: ['sequence', 'activity'], descriptiveStates: 'unsupported', viewsPerProposal: 1 }, entrypoints, map, files: explorationPage(files, state.revision, {}, input.cursor, input.limit ?? (bounded ? 15 : undefined)), coverage: { mandatoryC4: { gaps: c4Gaps, complete: !c4Gaps.length }, inventory: { total: files.length, excluded: files.filter(file => file.status === 'excluded').length }, analyzer: explorationCapabilities(state), understanding: { exploredEvidence: session.evidence.length, unexploredFiles: files.filter(file => !exploredFiles.has(file.path)).length, complete: false } }, views: explorationPage(model.views.map(({ id, name, kind, featureId }) => ({ id, name, kind, ...(featureId ? { featureId } : {}) })), contentHash(canonicalJson(model.views)), { collection: 'views', id: null, relatedTo: null }, undefined, 20), budget: session.budget, usage: session.usage };
 	}
 	if (tool === 'specsplice_source_search') {
 		const result = await searchExplorationSource(state, value as Parameters<typeof searchExplorationSource>[1], signal);
@@ -696,15 +727,14 @@ async function dispatchTool(tool: string, value: object, state: CodeImport, mode
 		const probe: DiagramProposal = { version: 2, id: input.proposalId, fingerprint, baseSemanticRevision: input.baseSemanticRevision, aliases: {}, readSet: [], readEvidenceIds: input.readEvidenceIds, queryIds: input.queryIds, patch: [], status: 'ready', diagnostics: [] };
 		await verifyProposal(state, session, probe);
 		const reserved = input.supersedes ? session.proposals.find(entry => entry.id === input.supersedes) : undefined;
-		if (input.supersedes && (!reserved || reserved.status === 'applied' || reserved.discardedReason)) { throw new Error('supersededProposalUnavailable'); }
-		const proposal = await proposeDiagramModel(model, session.workflow === 'project' && input.supersedes ? { ...input, baseSemanticRevision: await diagramModelRevision(model) } : input, session.evidence, undefined, reserved);
+		if (input.supersedes && (!reserved || reserved.supersededBy || reserved.status === 'applied' || reserved.discardedReason)) { throw new Error('supersededProposalUnavailable'); }
+		const proposal = await proposeDiagramModel(model, session.workflow === 'project' && input.supersedes ? { ...input, baseSemanticRevision: await diagramModelRevision(model) } : input, session.evidence, undefined, reserved, session.model);
 		if (task) {
 			validateFeatureProposal(model, session.featureCatalog!, session.plan!.items.find(item => item.id === taskId)!, proposal, proposal.status === 'ready' ? applyDiagramProposal(model, proposal) : model);
 			task.proposalId = proposal.id;
 			delete task.previewedProposalId;
 		}
 		proposal.fingerprint = fingerprint;
-		for (const patch of proposal.patch.filter(entry => entry.collection === 'assertions')) { if (patch.value) { (patch.value as ModelAssertion).provenance.producer = session.model; } }
 		await verifyProposal(state, session, proposal); session.proposals.push(proposal);
 		if (reserved) { reserved.supersededBy = proposal.id; }
 		return { proposalId: proposal.id, status: proposal.status, aliases: proposal.aliases, diagnostics: proposal.diagnostics, diff: proposal.patch.map(patch => ({ collection: patch.collection, id: patch.id, change: patch.value === null ? 'remove' : patch.before === null ? 'add' : 'update', value: patch.value })) };

@@ -112,6 +112,7 @@ test('the modal request runs the CLI headlessly with the verified project MCP bi
 	await writeFile(executable, `#!${process.execPath}
 const fs = require('node:fs');
 const args = process.argv.slice(2);
+if (args[0] === 'mcp') { process.stdout.write('[]'); process.exit(0); }
 const config = args.filter((arg, index) => args[index - 1] === '-c');
 const command = config.find(arg => arg.startsWith('mcp_servers.specsplice.command='));
 const mcpArgs = JSON.parse(config.find(arg => arg.startsWith('mcp_servers.specsplice.args=')).slice('mcp_servers.specsplice.args='.length));
@@ -125,7 +126,8 @@ console.log(JSON.stringify({ type: 'turn.completed' }));
 	assert.deepEqual(JSON.parse(await engine.execute(JSON.stringify(request), undefined, event => updates.push(event))), { text: 'Prepared project diagrams' });
 	assert.deepEqual(updates.map(event => [event.requestId, event.kind]), [['chat-fixture', 'connecting']]);
 	const receipt = JSON.parse(await readFile(join(root, '.ordito', 'chat-receipt.json'), 'utf8'));
-	assert.deepEqual([receipt.mcpArgs.slice(1), receipt.cwd, receipt.ephemeral], [[root, opened.sessionId], root, true]);
+	assert.deepEqual([receipt.mcpArgs.slice(1), receipt.ephemeral], [[root, opened.sessionId], true]);
+	assert.notEqual(receipt.cwd, root);
 	assert.match(receipt.command, /^mcp_servers\.specsplice\.command=/);
 	const feature = await call({ operation: 'exploration', snapshot: context.snapshot, request: JSON.stringify({ action: 'open', workflow: 'project', featureWorkflow: true }) });
 	await call({ ...request, checkpoint: true, sessionId: feature.sessionId });

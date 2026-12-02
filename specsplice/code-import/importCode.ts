@@ -325,8 +325,10 @@ export async function importCode(root: string, projectId: string, options: Impor
 			const file = relative(root, path).split(sep).join('/');
 			const empty = (status: IndexedFile['status'], diagnostics: ImportDiagnostic[] = []): IndexedFile => ({ file, status, declarations: [], syntaxKinds: {}, imports: [], diagnostics });
 			if (isProjectMetadataDirectory(entry.name)) { continue; }
+			const configuration = entry.isFile() && isConfiguration(entry.name);
+			const excluded = excludedPath(file, entry.isDirectory(), scope, contexts);
 			if (entry.isSymbolicLink()) { files.push(empty('excluded', [{ code: 'symlink', file, count: 1 }])); }
-			else if (entry.name === '.git' || (!isConfiguration(entry.name) && excludedPath(file, entry.isDirectory(), scope, contexts))) { files.push(empty('excluded')); }
+			else if (entry.name === '.git' || (excluded && !configuration)) { files.push(empty('excluded')); }
 			else if (entry.isDirectory()) {
 				if (scope.excludedDirectories.includes(entry.name)) { files.push(empty('excluded')); }
 				else { await visit(path, contexts); }
@@ -334,9 +336,10 @@ export async function importCode(root: string, projectId: string, options: Impor
 				const extension = extname(entry.name).toLowerCase();
 				const override = scope.languageOverrides[extension];
 				const adapter = languageAdapters.find(adapter => override ? adapter.id === override : adapter.extensions.includes(extension));
-				if (isConfiguration(entry.name)) {
+				if (configuration) {
 					if ((await stat(path)).size > maxFileBytes) { throw new Error(`Configuration file exceeds 2 MiB: ${file}`); }
-					files.push({ ...empty('configuration'), revision: hash(await readFile(path, 'utf8')) });
+					// Even excluded resolver settings invalidate the index, but their contents stay outside the exploration scope.
+					files.push({ ...empty(excluded ? 'excluded' : 'configuration'), revision: hash(await readFile(path, 'utf8')) });
 				} else if (!adapter) {
 					files.push(empty(knownSourceExtensions.has(extension) ? 'unsupported' : 'unclassified', knownSourceExtensions.has(extension) ? [{ code: 'unsupportedLanguage', file, count: 1 }] : []));
 				} else if ((await stat(path)).size > maxFileBytes) {

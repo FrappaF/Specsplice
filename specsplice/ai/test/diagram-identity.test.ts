@@ -1,11 +1,11 @@
 import '../../scripts/source-loader.mjs';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { DiagramCommand } from '../../../src/vs/workbench/contrib/specsplice/common/modelProposals.ts';
-import type { EvidenceRecord, SemanticModelV4 } from '../../../src/vs/workbench/contrib/specsplice/common/modelTypes.ts';
+import type { EvidenceRecord, ModelAssertion, SemanticModelV4 } from '../../../src/vs/workbench/contrib/specsplice/common/modelTypes.ts';
 
 const { lookupDiagramElements, sourceDeclarationFact } = await import('../../../src/vs/workbench/contrib/specsplice/common/diagramIdentity.ts');
 const { diagramModelRevision, proposeDiagramModel, applyDiagramProposal } = await import('../../../src/vs/workbench/contrib/specsplice/common/modelProposals.ts');
@@ -42,6 +42,66 @@ test('an indexed symbol search and a complete symbol read use the same declarati
 	assert.deepEqual([hit.evidence.id, hit.evidence.factIds, partial.evidence.factIds], [complete.evidence.id, [sourceDeclarationFact(hit.symbolId)], []]);
 });
 
+test('source tools honor ignored configuration while its revision still invalidates the index', async t => {
+	const root = await mkdtemp(join(tmpdir(), 'specsplice-diagram-scope-'));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	await writeFile(join(root, '.specspliceignore'), 'package.json\n');
+	await writeFile(join(root, 'package.json'), '{"name":"example"}');
+	const source = await importCode(root, 'shop');
+	const config = source.files.find(file => file.file === 'package.json')!;
+	const search = await searchExplorationSource(source, { query: 'example' });
+	await assert.rejects(readExplorationSource(source, { file: config.file, revision: config.revision! }), /outsideDisclosureScope/);
+	await writeFile(join(root, 'package.json'), '{"name":"updated"}');
+	const updated = await importCode(root, 'shop', { previous: source });
+	assert.deepEqual([config.status, search.page.items, source.revision !== updated.revision], ['excluded', [], true]);
+});
+
+test('symbol searches require the same current and eligible file as source reads', async t => {
+	const root = await mkdtemp(join(tmpdir(), 'specsplice-diagram-symbol-'));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const path = join(root, 'service.mjs'), original = 'export function versionOne() {}\nexport function versionTag() {}';
+	await writeFile(path, original);
+	const source = await importCode(root, 'shop');
+	const search = () => searchExplorationSource(source, { mode: 'symbol', query: 'version' });
+	const current = await search();
+	assert.deepEqual([current.page.total, current.coverage.scannedBytes], [2, Buffer.byteLength(original)]);
+	await writeFile(path, 'export function versionTwo() {}');
+	const stale = await search();
+	await writeFile(path, original);
+	await link(path, join(root, 'copy.mjs'));
+	const linked = await search();
+	assert.deepEqual([stale.page.items, stale.diagnostics[0].code, linked.page.items, linked.coverage.complete], [[], 'staleSourceRevision', [], false]);
+});
+
+test('source search pages include their exact match on long lines and stop at the match limit', async t => {
+	const root = await mkdtemp(join(tmpdir(), 'specsplice-diagram-search-'));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const query = 'Start\nEnd', prefix = 'x'.repeat(900);
+	await writeFile(join(root, 'input.txt'), prefix + (query + ' ').repeat(10001));
+	const source = await importCode(root, 'shop');
+	const first = await searchExplorationSource(source, { query, limit: 1 });
+	const next = await searchExplorationSource(source, { query, limit: 1, cursor: first.page.nextCursor! });
+	assert.deepEqual([first.page.total, first.coverage.complete, first.page.items[0].text.includes(query), first.page.items[0].evidence.start, next.page.items[0].evidence.start],
+		[first.coverage.maxMatches, false, true, prefix.length, prefix.length + query.length + 1]);
+});
+
+test('unreadable sources yield bounded diagnostics and consume the bytes read', async t => {
+	const root = await mkdtemp(join(tmpdir(), 'specsplice-diagram-bytes-'));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const size = 2 * 1024 * 1024;
+	for (let i = 0; i < 8; i++) {
+		await writeFile(join(root, i + '.bin'), Buffer.alloc(size, i % 2 ? 0xff : 0));
+	}
+	const removed = join(root, '0-removed');
+	await mkdir(removed);
+	for (let i = 0; i < 24; i++) { await writeFile(join(removed, i + '.txt'), ''); }
+	await writeFile(join(root, 'later.txt'), 'needle');
+	const source = await importCode(root, 'shop');
+	await rm(removed, { recursive: true });
+	const search = await searchExplorationSource(source, { query: 'needle' });
+	assert.deepEqual([search.page.items, search.coverage.scannedBytes, search.coverage.omittedDiagnostics, search.diagnostics[0].code, search.diagnostics.at(-1)], [[], search.coverage.maxScannedBytes, 12, 'ENOENT', { file: 'later.txt', code: 'searchLimitReached:remainingFilesUnexplored' }]);
+});
+
 test('identity lookup ranks IDs and declaration anchors while leaving same-name candidates ambiguous', async () => {
 	const initial = model();
 	const checkoutEvidence = evidence('checkout-handler', 'checkout.ts'), returnsEvidence = evidence('returns-handler', 'returns.ts');
@@ -59,6 +119,23 @@ test('identity lookup ranks IDs and declaration anchors while leaving same-name 
 	const byDefinition = lookupDiagramElements(staged, { ...name, evidenceIds: [alternateRecord.id] }, [alternateRecord]);
 	const byId = lookupDiagramElements(staged, { ...name, id: drafted.aliases['@returnsHandler'] }, []);
 	assert.deepEqual([sameName.status, sameName.total, byOwner.candidates[0].id, byDefinition.candidates[0].match, byDefinition.candidates[0].id, byId.candidates[0].match], ['ambiguous', 2, drafted.aliases['@returnsHandler'], 'name-and-definition', drafted.aliases['@checkoutHandler'], 'id']);
+});
+
+test('diagram proposals preserve reviewed assertions and their accepted values on replay', async () => {
+	const initial = model(), record = evidence('checkout-source', 'checkout.ts');
+	initial.semantics.elements[0].description = 'Handles checkout';
+	const revised: DiagramCommand = { kind: 'element', ref: 'checkout', element: { kind: 'component', name: 'Checkout', description: 'Handles returns' }, evidenceIds: [record.id] };
+	const draft = await propose(initial, 'revision-before-review', [revised], [record]);
+	const fact: ModelAssertion = { id: 'checkout-purpose', subject: { kind: 'element', id: 'checkout' }, field: '/description', value: { state: 'known', value: 'Handles checkout' }, provenance: { kind: 'authored', producer: 'designer', revision: 'v1' }, acceptance: { status: 'accepted', revision: 'v1' } };
+	initial.foundation.assertions.push(fact);
+	assert.throws(() => applyDiagramProposal(initial, draft), /manualAssertionConflict:checkout-purpose/);
+
+	const additional: DiagramCommand = { kind: 'assertion', ref: '@new-evidence', assertion: { subject: fact.subject, field: fact.field, value: fact.value, provenance: { kind: 'inferred', producer: 'fixture', revision: 'v2' }, acceptance: { status: 'proposed', revision: 'v2' }, evidenceIds: [record.id] } };
+	await assert.rejects(propose(initial, 'replace-review', [{ ...additional, ref: fact.id }], [record]), /manualAssertionConflict:checkout-purpose/);
+	const additive = await propose(initial, 'separate-evidence', [additional], [record]);
+	assert.deepEqual(applyDiagramProposal(initial, additive).foundation.assertions.map(entry => [entry.id, entry.acceptance.status, entry.provenance.kind]), [
+		[fact.id, 'accepted', 'authored'], [additive.aliases[additional.ref], 'proposed', 'inferred']
+	]);
 });
 
 test('duplicate declarations report the canonical identity and a second view can use it directly', async () => {

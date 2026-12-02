@@ -10,14 +10,15 @@ export interface SourceMutation { file: string; before: string; after: string; m
 export const contentHash = (value: string): string => createHash('sha256').update(value).digest('hex');
 
 /** Check every path component and preserve source permissions. Never follow redirected sources. */
-export async function sourceFile(root: string, file: string, ownedMetadata = false): Promise<{ path: string; content: string; mode: number }> {
+export async function sourceFile(root: string, file: string, ownedMetadata = false, reserveBytes?: (size: number) => void): Promise<{ path: string; content: string; mode: number }> {
 	if (!file || file.split('/').some(part => !part || ['.', '..', '.git'].includes(part) || isProjectMetadataDirectory(part) && !(ownedMetadata && isOwnedProjectMetadata(file))) || /[\\:\0]/.test(file)) { throw new Error('Invalid reconciliation source path'); }
 	const path = join(root, file);
 	if (await realpath(path) !== path) { throw new Error('Reconciliation source was redirected'); }
-	const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+	const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 	try {
 		const info = await handle.stat();
 		if (!info.isFile() || info.nlink !== 1 || info.size > 2 * 1024 * 1024) { throw new Error('Reconciliation source is not a bounded regular file'); }
+		reserveBytes?.(info.size);
 		const buffer = Buffer.alloc(info.size + 1);
 		let length = 0;
 		while (length < buffer.length) { const result = await handle.read(buffer, length, buffer.length - length, null); if (!result.bytesRead) { break; } length += result.bytesRead; }
