@@ -119,7 +119,7 @@ export class SpecspliceCodebaseExploration {
 			prependSpecspliceIcon(activity, Codicon.pulse);
 		}
 		if (running && this.ai.diagramLiveProgress?.retrying && this.ai.diagramLiveProgress.state !== 'stopping') {
-			dom.append(announcement, dom.$('p.specsplice-explore-notice')).textContent = localize('specsplice.explore.retryingTimeout', "Resuming the saved step after the AI provider timed out.");
+			dom.append(announcement, dom.$('p.specsplice-explore-notice')).textContent = this.ai.diagramLiveProgress.retryReason === 'incomplete' ? localize('specsplice.explore.retryingIncomplete', "Continuing the unfinished step from its saved progress.") : localize('specsplice.explore.retryingTimeout', "Resuming the saved step after the AI provider timed out.");
 		}
 		if (exploration?.invalidation?.viewIds.length) {
 			dom.append(copy, dom.$('p.specsplice-explore-notice')).textContent = localize('specsplice.explore.staleViews', "{0} Diagrams Have Changed Source Evidence · Review the Affected Scenarios", exploration.invalidation.viewIds.length);
@@ -286,6 +286,9 @@ export class SpecspliceCodebaseExploration {
 				const content = dom.append(entry, dom.$('div'));
 				dom.append(content, dom.$('strong')).textContent = event.kind === 'tool' ? toolLabel(event.text) ?? localize('specsplice.explore.activityToolGroup', "Tool") : localize('specsplice.explore.activityMessageGroup', "Assistant");
 				dom.append(content, dom.$(event.kind === 'tool' ? 'code' : 'p')).textContent = event.text;
+				for (const diagnostic of event.diagnostics ?? []) {
+					dom.append(content, dom.$('p.specsplice-explore-notice')).textContent = diagnostic;
+				}
 			}
 		} else if (exploration.phase) {
 			dom.append(activity, dom.$('p')).textContent = localize('specsplice.explore.noActivity', "No activity recorded for this session yet.");

@@ -1151,6 +1151,85 @@ suite('Specsplice native AI orchestration', () => {
 		assert.deepStrictEqual([f.chatRequests.length, f.service.diagramExploration?.phase, f.service.diagramExplorationIssue], [2, 'review', undefined]);
 	});
 
+	test('a diagram continues through saved task, draft and preview milestones across provider turns', async () => {
+		const f = fixture();
+		const checkpoint = { phase: 'diagrams' as const, nextFeatureId: 'checkout', nextTaskId: 'checkout-structure' };
+		const task = { id: checkpoint.nextTaskId, intent: 'Structure', status: 'running', gaps: [] };
+		const draft = { id: 'saved-structure', status: 'ready' as const, diagnostics: [], views: [] };
+		f.setFeatureState({ ...checkpoint, tasks: [{ ...task, status: 'queued' }] });
+		const states: Partial<CodeDiagramExploration>[] = [
+			{ ...checkpoint, tasks: [task] },
+			{ ...checkpoint, tasks: [{ ...task, proposalId: draft.id }], proposals: [draft] },
+			{ ...checkpoint, tasks: [{ ...task, proposalId: draft.id, previewedProposalId: draft.id }], proposals: [draft] },
+			{ phase: 'diagrams', nextTaskId: 'checkout-interaction', tasks: [{ ...task, status: 'ready', proposalId: draft.id, previewedProposalId: draft.id }], proposals: [draft] },
+			{ phase: 'review' }
+		];
+		f.handleCheckpoint(async request => {
+			if (f.chatRequests.length >= 2 && f.chatRequests.length <= 4) {
+				assert.equal(f.service.diagramLiveProgress?.retryReason, 'incomplete');
+				assert.match(request.messages[0].text, /previous attempt ended before completing this checkpoint/);
+				assert.match(request.messages[0].text, /recover the saved task and draft/);
+			} else {
+				assert.equal(f.service.diagramLiveProgress?.retrying, false);
+			}
+			f.setFeatureState(states.shift()!);
+			return 'Saved the next milestone';
+		});
+		await f.service.buildDiagrams();
+		assert.deepStrictEqual([states.length, f.chatRequests.length, f.service.diagramExploration?.phase, f.service.diagramExplorationIssue], [0, 5, 'review', undefined]);
+	});
+
+	test('a non-advancing checkpoint retries the actual validation failure once and then pauses without losing its draft', async () => {
+		const f = fixture();
+		const checkpoint = { phase: 'diagrams' as const, nextTaskId: 'checkout-structure' };
+		const draft = { id: 'saved-structure', status: 'ready' as const, diagnostics: [], views: [] };
+		const task = { id: checkpoint.nextTaskId, intent: 'Structure', status: 'running', gaps: [], proposalId: draft.id };
+		const plan = { revision: 'plan', items: [{ id: task.id, name: 'Checkout Structure', viewKind: 'structure' as const, intent: task.intent, rationale: 'Show responsibilities', dependsOn: [] }] };
+		const state = { ...checkpoint, tasks: [task], proposals: [draft], plan };
+		f.setFeatureState(state);
+		const diagnostic = 'plannedProposalNotPreviewed';
+		f.handleCheckpoint(async request => {
+			const calls = f.chatRequests.length;
+			const usage = { ...f.service.diagramExploration!.usage, toolCalls: calls, readBytes: calls * 100 };
+			if (calls === 1) {
+				f.setFeatureState({ ...state, usage, toolActivity: [{ id: 'failed-ready', turnId: request.requestId, tool: 'specsplice_task_update', state: 'failed', diagnostics: [diagnostic] }] });
+			} else {
+				assert.match(request.messages[0].text, /Recent validation diagnostics.*specsplice_task_update: plannedProposalNotPreviewed/);
+				f.setFeatureState({ ...state, usage });
+			}
+			return 'Checkpoint unfinished';
+		});
+		await f.service.buildDiagrams();
+		assert.deepStrictEqual([f.chatRequests.length, f.service.diagramExploration?.tasks[0].proposalId, f.service.diagramExploration?.proposals[0].id], [2, draft.id, draft.id]);
+		assert.match(f.service.diagramExplorationIssue!, /Checkout Structure.*plannedProposalNotPreviewed/);
+		assert.deepStrictEqual(f.service.diagramActivity?.find(item => item.itemId === 'failed-ready')?.diagnostics, [diagnostic]);
+		f.handleCheckpoint(async request => {
+			assert.equal(request.sessionId, f.chatRequests[0].sessionId);
+			assert.equal(f.service.diagramExploration?.tasks[0].proposalId, draft.id);
+			f.setFeatureState({ ...state, phase: 'review', tasks: [{ ...task, status: 'ready', previewedProposalId: draft.id }] });
+			return 'Checkpoint recorded';
+		});
+		await f.service.resumeDiagrams();
+		assert.deepStrictEqual([f.chatRequests.length, f.service.diagramExploration?.phase, f.service.diagramExplorationIssue], [3, 'review', undefined]);
+	});
+
+	test('an invalid saved diagram draft provides recovery diagnostics even without a rejected tool receipt', async () => {
+		const f = fixture();
+		const checkpoint = { phase: 'diagrams' as const, nextTaskId: 'checkout-structure' };
+		const draft = { id: 'invalid-structure', status: 'invalid' as const, diagnostics: [{ code: 'contract', path: '/views/0', args: ['Missing container ownership'] }], views: [] };
+		f.setFeatureState({ ...checkpoint, tasks: [{ id: checkpoint.nextTaskId, intent: 'Structure', status: 'running', gaps: [], proposalId: draft.id }], proposals: [draft] });
+		f.handleCheckpoint(async request => {
+			if (f.chatRequests.length === 2) {
+				assert.match(request.messages[0].text, /contract \/views\/0 Missing container ownership/);
+			}
+			return 'Draft needs correction';
+		});
+		await f.service.buildDiagrams();
+		assert.equal(f.chatRequests.length, 2);
+		assert.match(f.service.diagramExplorationIssue!, /contract \/views\/0 Missing container ownership/);
+		assert.deepStrictEqual(f.service.diagramExploration?.proposals, [draft]);
+	});
+
 	test('timeout recovery honors the saved exploration budget and a saved clarification', async () => {
 		for (const stopFor of ['budget', 'clarification'] as const) {
 			const f = fixture();

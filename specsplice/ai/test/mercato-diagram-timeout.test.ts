@@ -109,6 +109,7 @@ async function fakeProvider(Client: typeof McpClient, StdioClientTransport: type
 		assert.equal(inspected.data.exploration.nextTaskId, task.id);
 		const update = (status: 'running' | 'ready') => call<{ checkpointComplete?: boolean }>('specsplice_task_update', { id: task.id, intent: task.intent, status, gaps: [], ...(status === 'ready' ? { proposalId: task.proposalId } : {}) });
 		if (task.resume) {
+			assert.match(input, /"recentValidationFailures":\[\{"tool":"specsplice_task_update","diagnostics":\["plannedProposalNotReady"\]/);
 			assert.deepEqual([inspected.data.exploration.task.proposalId, inspected.data.exploration.task.previewedProposalId], [task.proposalId, task.proposalId]);
 		} else {
 			const running = await update('running');
@@ -238,6 +239,8 @@ test('Marketplace overview resumes its saved preview after a provider deadline',
 		['specsplice_project_inspect', 'specsplice_task_update', 'specsplice_model_propose', 'specsplice_view_preview'],
 		[[overview.id, 'running', overviewTask.proposalId, overviewTask.proposalId]],
 	]);
+	const rejected = await call('tool', { tool: 'specsplice_task_update', arguments: { id: overview.id, intent: overview.intent, status: 'ready', gaps: [], proposalId: 'missing-proposal' }, checkpoint: { phase: 'diagrams', nextTaskId: overview.id, toolCalls: saved.usage.toolCalls, readBytes: saved.usage.readBytes }, turnId: 'rejected-checkpoint' });
+	assert.deepEqual(rejected.diagnostics.map(diagnostic => (diagnostic as { code: string }).code), ['plannedProposalNotReady']);
 	const { result: resumed, delays: resumedDelays } = await observeTimers(() => run('system-resumed', { id: overview.id, intent: overview.intent, proposalId: overviewTask.proposalId, resume: true }, 7));
 	assert.ok(resumedDelays.includes(7 * 60_000), 'Expected the configured seven-minute deadline');
 	const resumedState = await call<CodeDiagramExploration>('status');
