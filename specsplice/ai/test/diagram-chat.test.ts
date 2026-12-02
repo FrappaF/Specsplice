@@ -2,9 +2,11 @@ import '../../scripts/source-loader.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, stat } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { ProcessTimeoutError } from '../process.ts';
 const { runDiagramChat } = await import('../diagramChat.ts');
 
+const emptyServerList = { code: 0, stdout: '[]', stderr: '' };
 const config = { version: 1, provider: 'codex', connection: 'cli', executable: 'codex', model: 'test-model', timeoutMs: 300000, maxContextBytes: 262144, maxCalls: 1 };
 
 test('headless conversations are ephemeral, tool-scoped, cancellable and clean up their response artifact', async () => {
@@ -12,8 +14,14 @@ test('headless conversations are ephemeral, tool-scoped, cancellable and clean u
 	let responsePath = '';
 	const messages = [{ role: 'user' as const, text: 'Generate the diagrams' }];
 	const result = await runDiagramChat('/project', config, messages, { command: 'node', args: ['/Specsplice/specspliceDiagramMcp.js', '/project', 'session'] }, controller.signal, async (executable, args, cwd, options) => {
+		if (args[0] === 'mcp') {
+			assert.deepEqual(args, ['mcp', 'list', '--json']);
+			assert.equal(options?.input, undefined);
+			return { code: 0, stdout: JSON.stringify([{ name: 'other.server', enabled: true, transport: { env: { fixture: 'private-provider-data' } } }, { name: 'already_off', enabled: false }]), stderr: '' };
+		}
+		assert.ok(!args.join(' ').includes('private-provider-data'));
 		responsePath = args[args.indexOf('--output-last-message') + 1];
-		assert.deepEqual([executable, cwd, options?.signal, args.includes('--ephemeral'), args.includes('mcp_servers={}'), args.includes('shell_tool'), args.includes('read-only'), args.includes('mcp_servers.specsplice.command="node"')], ['codex', '/project', controller.signal, true, true, true, true, true]);
+		assert.deepEqual([executable, cwd, options?.signal, args.includes('--ephemeral'), args.includes('mcp_servers={"other.server"={enabled=false}}'), args.includes('shell_tool'), args.includes('read-only'), args.includes('mcp_servers.specsplice.command="node"')], ['codex', dirname(responsePath), controller.signal, true, true, true, true, true]);
 		assert.match(options!.input!, /Generate the diagrams/);
 		await writeFile(responsePath, 'Drafts prepared');
 		return { code: 0, stdout: '{"type":"turn.completed"}\n', stderr: '' };
@@ -22,18 +30,47 @@ test('headless conversations are ephemeral, tool-scoped, cancellable and clean u
 	await assert.rejects(stat(responsePath), { code: 'ENOENT' });
 });
 
+test('Codex diagram generation stops before sending the prompt when the MCP profile cannot be isolated', async () => {
+	for (const [result, expected] of [
+		[{ code: 1, stdout: '', stderr: 'private-provider-data' }, /Could not verify/],
+		[{ code: 0, stdout: 'private-provider-data', stderr: '' }, /Could not verify/],
+		[{ code: 0, stdout: '[{"name":"incomplete"}]', stderr: '' }, /Could not verify/],
+	] as const) {
+		const commands: string[][] = [];
+		await assert.rejects(runDiagramChat('/project', config, [{ role: 'user', text: 'Generate diagrams' }], { command: 'node', args: ['/adapter'] }, undefined, async (_executable, args) => {
+			commands.push(args);
+			return result;
+		}), error => error instanceof Error && expected.test(error.message) && !error.message.includes('private-provider-data'));
+		assert.deepEqual(commands, [['mcp', 'list', '--json']]);
+	}
+});
+
 test('a failed or unfinished CLI turn never looks successful or exposes raw provider stderr', async () => {
 	for (const result of [{ code: 1, stdout: '', stderr: 'private-provider-data' }, { code: 0, stdout: '{"type":"turn.failed"}', stderr: 'private-provider-data' }]) {
 		await assert.rejects(runDiagramChat('/project', config, [{ role: 'user', text: 'Generate diagrams' }], undefined, undefined, async () => result), error => error instanceof Error && /assistant/i.test(error.message) && !error.message.includes('private-provider-data'));
 	}
 });
 
-test('Claude conversations disable persistence and expose only the Specsplice server', async () => {
-	const result = await runDiagramChat('/project', { ...config, provider: 'claude', executable: 'claude' }, [{ role: 'user', text: 'Explain the architecture' }], { command: 'node', args: ['adapter', '/project'] }, undefined, async (_executable, args) => {
-		assert.deepEqual([args.includes('--no-session-persistence'), args.includes('--strict-mcp-config'), args.includes('mcp__specsplice__*'), JSON.parse(args[args.indexOf('--mcp-config') + 1])], [true, true, true, { mcpServers: { specsplice: { type: 'stdio', command: 'node', args: ['adapter', '/project'] } } }]);
-		return { code: 0, stdout: '{"subtype":"success","result":"Ready"}', stderr: '' };
-	});
+test('Claude streams tool activity before returning a completed diagram response', async () => {
+	const progress: { kind: string; tool?: string }[] = [];
+	const result = await runDiagramChat('/project', { ...config, provider: 'claude', executable: 'claude' }, [{ role: 'user', text: 'Explain the architecture' }], { command: 'node', args: ['/adapter', '/project'] }, undefined, async (_executable, args, cwd, options) => {
+		assert.notEqual(cwd, '/project');
+		assert.deepEqual([args.includes('--no-session-persistence'), args.includes('--strict-mcp-config'), args.includes('mcp__specsplice__*'), JSON.parse(args[args.indexOf('--mcp-config') + 1])], [true, true, true, { mcpServers: { specsplice: { type: 'stdio', command: 'node', args: ['/adapter', '/project'] } } }]);
+		assert.deepEqual([args.includes('--verbose'), args[args.indexOf('--output-format') + 1]], [true, 'stream-json']);
+		const activity = '{"type":"system","subtype":"init"}\n{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__specsplice__specsplice_source_read"}]}}\n';
+		options!.onOutput!(activity.slice(0, 60), 'stdout');
+		options!.onOutput!(activity.slice(60), 'stdout');
+		assert.deepEqual(progress, [{ kind: 'connecting' }, { kind: 'thinking' }, { kind: 'tool', tool: 'specsplice_source_read' }]);
+		return { code: 0, stdout: activity + '{"type":"result","subtype":"success","result":"Ready"}\n', stderr: '' };
+	}, undefined, event => progress.push(event));
 	assert.deepEqual(result, { text: 'Ready' });
+});
+
+test('Claude diagram turns reject incomplete, duplicate, failed or malformed results without including provider data', async () => {
+	const success = '{"type":"result","subtype":"success","result":"private-provider-data"}';
+	for (const stdout of ['{"type":"assistant"}', success + '\n' + success, '{"type":"result","subtype":"success","is_error":true,"result":"private-provider-data"}', 'private-provider-data']) {
+		await assert.rejects(runDiagramChat('/project', { ...config, provider: 'claude', executable: 'claude' }, [{ role: 'user', text: 'Generate diagrams' }], { command: 'node', args: [] }, undefined, async () => ({ code: 0, stdout, stderr: '' })), { message: 'The assistant did not complete its response. Prepared drafts are retained.' });
+	}
 });
 
 test('checkpoint and conversation requests use the right provider effort or inherit its CLI setting', async () => {
@@ -48,10 +85,11 @@ test('checkpoint and conversation requests use the right provider effort or inhe
 		['claude', false, undefined, 'max', 'max'],
 	] as const) {
 		await runDiagramChat('/project', { ...config, provider, executable: provider, ...(requestEffort ? { reasoningEffort: requestEffort } : {}) }, [{ role: 'user', text: 'Prepare diagrams' }], { command: 'node', args: ['adapter'] }, undefined, async (_executable, args) => {
+			if (args[0] === 'mcp') { return emptyServerList; }
 			assert.deepEqual(args.filter(arg => arg.startsWith('model_reasoning_effort=')), provider === 'codex' && expected ? [`model_reasoning_effort="${expected}"`] : []);
 			const effortIndex = args.indexOf('--effort');
 			assert.equal(effortIndex < 0 ? undefined : args[effortIndex + 1], provider === 'claude' ? expected : undefined);
-			if (provider === 'claude') { return { code: 0, stdout: '{"subtype":"success","result":"Ready"}', stderr: '' }; }
+			if (provider === 'claude') { return { code: 0, stdout: '{"type":"result","subtype":"success","result":"Ready"}', stderr: '' }; }
 			await writeFile(args[args.indexOf('--output-last-message') + 1], 'Ready');
 			return { code: 0, stdout: '{"type":"turn.completed"}\n', stderr: '' };
 		}, undefined, undefined, undefined, checkpoint, checkpointEffort);
@@ -67,6 +105,7 @@ test('disabled requests or oversized conversations do not start a provider proce
 test('CLI progress handles split JSON frames and strips inherited debugger injection', async () => {
 	const progress: { kind: string; text?: string; tool?: string }[] = [];
 	await runDiagramChat('/project', config, [{ role: 'user', text: 'Repair the saved plan' }], { command: 'node', args: ['adapter', '/project'] }, undefined, async (_executable, args, _cwd, options) => {
+		if (args[0] === 'mcp') { return emptyServerList; }
 		assert.deepEqual([options?.env?.NODE_OPTIONS, options?.env?.VSCODE_INSPECTOR_OPTIONS, options?.env?.ELECTRON_RUN_AS_NODE, args.includes('mcp_servers.specsplice.required=true')], [undefined, undefined, undefined, true]);
 		options!.onOutput!('{"type":"turn.star', 'stdout'); options!.onOutput!('ted"}\n', 'stdout');
 		options!.onOutput!('{"type":"item.started","item":{"type":"mcp_tool_call","tool":"specsplice_proposal_discard"}}\n', 'stdout');
@@ -103,6 +142,6 @@ test('a total deadline explains how to continue while cancellation remains disti
 test('checkpoint chat preserves structured provider timeout reasons for native recovery', async () => {
 	for (const reason of ['startup', 'idle', 'deadline'] as const) {
 		const failure = new ProcessTimeoutError(reason);
-		await assert.rejects(runDiagramChat('/project', config, [{ role: 'user', text: 'Continue the saved diagram' }], { command: 'node', args: [] }, undefined, async () => { throw failure; }, 300000, undefined, undefined, true), error => error === failure);
+		await assert.rejects(runDiagramChat('/project', config, [{ role: 'user', text: 'Continue the saved diagram' }], { command: 'node', args: [] }, undefined, async (_executable, args) => { if (args[0] === 'mcp') { return emptyServerList; } throw failure; }, 300000, undefined, undefined, true), error => error === failure);
 	}
 });

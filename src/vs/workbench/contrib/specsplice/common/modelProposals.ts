@@ -3,6 +3,7 @@ import { type CodeMapping, type EvidenceRecord, type Knowledge, type ModelAssert
 import { canonicalJson, modelDigest, semanticContent } from './modelSerialization.js';
 import { arrangeExplorationView, inspectDiagramQuality } from './diagramPreview.js';
 import { placeDiagramAdditions } from './diagramLayout.js';
+import { modelObjects, readModelField } from './modelFoundation.js';
 import { diagramIdentityDiagnostics } from './diagramIdentity.js';
 
 /** Temporary references start with @ and are resolved only inside one transaction. */
@@ -87,6 +88,31 @@ function entryRevision(collection: Collection, entry: Entry): string {
 }
 export function diagramModelRevision(model: SemanticModelV4): Promise<string> { return modelDigest(canonicalJson(semanticContent(model))); }
 
+/** Resolve successive element merges recorded by one proposal (at most 48 commands). */
+function redirectedElementId(id: string, redirects?: Record<string, string>): string {
+	for (let i = 0; i < 48 && redirects && Object.hasOwn(redirects, id); i++) { id = redirects[id]; }
+	return id;
+}
+
+/** Preserve the original record and any satisfied, accepted fact across drafting and replay. */
+function preserveReviewedAssertions(model: SemanticModelV4, candidate: SemanticModelV4, redirects?: Record<string, string>): void {
+	const protectedAssertions = model.foundation.assertions.filter(assertion => assertion.provenance.kind !== 'inferred' || assertion.acceptance.status !== 'proposed' || assertion.verification);
+	if (!protectedAssertions.length) { return; }
+	const assertions = new Map(candidate.foundation.assertions.map(assertion => [assertion.id, assertion]));
+	const before = modelObjects(model), after = modelObjects(candidate);
+	for (const original of protectedAssertions) {
+		const subjectId = original.subject.kind === 'element' ? redirectedElementId(original.subject.id, redirects) : original.subject.id;
+		const expected = subjectId === original.subject.id ? original : { ...original, subject: { ...original.subject, id: subjectId } };
+		const current = assertions.get(original.id);
+		if (!current || canonicalJson(current) !== canonicalJson(expected)) { throw new Error('manualAssertionConflict:' + original.id); }
+		if (original.acceptance.status === 'accepted' && original.value.state === 'known') {
+			const was = readModelField(before.get(original.subject.kind + ':' + original.subject.id), original.field);
+			const now = readModelField(after.get(original.subject.kind + ':' + subjectId), original.field);
+			if (was === original.value.value && now !== was) { throw new Error('manualAssertionConflict:' + original.id); }
+		}
+	}
+}
+
 /** Evidence can be refreshed without replacing an authored interaction or reassigning its projections. */
 function preserveAuthoredInteractions(model: SemanticModelV4, candidate: SemanticModelV4): void {
 	const authored = model.foundation.interactions.filter(interaction => interaction.authored);
@@ -132,7 +158,7 @@ function identityDiagnostics(model: SemanticModelV4, candidate: SemanticModelV4,
 }
 
 /** Resolve stable IDs once and validate the whole candidate before offering a preview. */
-export async function proposeDiagramModel(model: SemanticModelV4, request: DiagramProposalRequest, evidence: EvidenceRecord[], allocate: () => string = () => globalThis.crypto.randomUUID(), reserved?: DiagramProposal): Promise<DiagramProposal> {
+export async function proposeDiagramModel(model: SemanticModelV4, request: DiagramProposalRequest, evidence: EvidenceRecord[], allocate: () => string = () => globalThis.crypto.randomUUID(), reserved?: DiagramProposal, producer?: string): Promise<DiagramProposal> {
 	if (model.version !== 5 || await diagramModelRevision(model) !== request.baseSemanticRevision) { throw new Error('staleSemanticRevision'); }
 	if (request.commands.filter(command => command.kind === 'view').length > 1) { throw new Error('oneViewPerProposal:saveIndependentDrafts'); }
 	if (!request.commands.length || request.commands.length > 48 || request.proposalId.length > 100) { throw new Error('transactionLimit'); }
@@ -158,17 +184,17 @@ export async function proposeDiagramModel(model: SemanticModelV4, request: Diagr
 			if (!command.evidenceIds.length) { throw new Error('elementEvidenceRequired'); }
 			for (const field of ['name', 'kind'] as const) {
 				if (candidate.foundation.assertions.some(assertion => assertion.subject.id === id && assertion.field === '/' + field && assertion.acceptance.status === 'accepted' && assertion.provenance.kind === 'authored' && assertion.value.state === 'known' && assertion.value.value !== command.element[field])) { throw new Error('manualAssertionConflict:' + id + ':' + field); }
-				replace(candidate, 'assertions', { id: allocate(), subject: { kind: 'element', id }, field: '/' + field, value: { state: 'known', value: command.element[field] }, provenance: { kind: 'inferred', producer: 'specsplice-exploration', revision: request.proposalId }, acceptance: { status: 'proposed', revision: request.proposalId }, evidenceIds: cite(command.evidenceIds) });
+				replace(candidate, 'assertions', { id: allocate(), subject: { kind: 'element', id }, field: '/' + field, value: { state: 'known', value: command.element[field] }, provenance: { kind: 'inferred', producer: producer ?? 'specsplice-exploration', revision: request.proposalId }, acceptance: { status: 'proposed', revision: request.proposalId }, evidenceIds: cite(command.evidenceIds) });
 			}
 		}
 		else if (command.kind === 'relation') {
 			const value = { ...command.relation, id, from: read(command.relation.from), to: read(command.relation.to) };
 			replace(candidate, 'relations', value);
-			const assertion: ModelAssertion = { id: allocate(), subject: { kind: 'relation', id }, field: '/name', value: { state: 'known', value: value.name }, provenance: { kind: 'inferred', producer: 'specsplice-exploration', revision: request.proposalId }, acceptance: { status: 'proposed', revision: request.proposalId }, evidenceIds: cite(command.evidenceIds) };
+			const assertion: ModelAssertion = { id: allocate(), subject: { kind: 'relation', id }, field: '/name', value: { state: 'known', value: value.name }, provenance: { kind: 'inferred', producer: producer ?? 'specsplice-exploration', revision: request.proposalId }, acceptance: { status: 'proposed', revision: request.proposalId }, evidenceIds: cite(command.evidenceIds) };
 			replace(candidate, 'assertions', assertion);
 		} else if (command.kind === 'ownership') { replace(candidate, 'ownership', { id, elementId: read(command.elementId), ownerId: read(command.ownerId), role: command.role }); }
 		else if (command.kind === 'membership') { replace(candidate, 'memberships', { id, elementId: read(command.elementId), featureId: read(command.featureId) }); }
-		else if (command.kind === 'assertion') { replace(candidate, 'assertions', { ...command.assertion, id, subject: { ...command.assertion.subject, id: read(command.assertion.subject.id) }, evidenceIds: cite(command.assertion.evidenceIds ?? []) }); }
+		else if (command.kind === 'assertion') { replace(candidate, 'assertions', { ...command.assertion, id, provenance: { ...command.assertion.provenance, producer: producer ?? command.assertion.provenance.producer }, subject: { ...command.assertion.subject, id: read(command.assertion.subject.id) }, evidenceIds: cite(command.assertion.evidenceIds ?? []) }); }
 		else if (command.kind === 'scenario') {
 			const occurrenceIds = command.occurrences.map(call => resolve(call.ref)), frameIds = command.alternatives.map(frame => resolve(frame.ref));
 			const old = candidate.foundation.interactions.find(entry => entry.id === id);
@@ -200,6 +226,7 @@ export async function proposeDiagramModel(model: SemanticModelV4, request: Diagr
 			view.nodes = placeDiagramAdditions(candidate, { ...view, nodes: arranged }, retained);
 		}
 	}
+	preserveReviewedAssertions(model, candidate, redirects);
 	preserveAuthoredInteractions(model, candidate);
 	for (const id of usedEvidence) {
 		const record = evidence.find(entry => entry.id === id) ?? model.foundation.evidence?.find(entry => entry.id === id);
@@ -207,9 +234,14 @@ export async function proposeDiagramModel(model: SemanticModelV4, request: Diagr
 	}
 	const patch: ModelPatch[] = [];
 	for (const collection of collections) {
-		for (const entry of entries(model, collection).filter(entry => !entries(candidate, collection).some(value => value.id === entry.id))) { patch.push({ collection, id: entry.id, before: entryRevision(collection, entry), value: null }); }
-		for (const entry of entries(candidate, collection)) {
-			const previous = entries(model, collection).find(value => value.id === entry.id);
+		const previousEntries = new Map(entries(model, collection).map(entry => [entry.id, entry]));
+		const updated = entries(candidate, collection);
+		const remaining = new Set(updated.map(entry => entry.id));
+		for (const entry of previousEntries.values()) {
+			if (!remaining.has(entry.id)) { patch.push({ collection, id: entry.id, before: entryRevision(collection, entry), value: null }); }
+		}
+		for (const entry of updated) {
+			const previous = previousEntries.get(entry.id);
 			if (canonicalJson(entry) !== (previous ? canonicalJson(previous) : null)) { patch.push({ collection, id: entry.id, before: previous ? entryRevision(collection, previous) : null, value: entry }); }
 		}
 	}
@@ -237,7 +269,7 @@ export function applyDiagramProposal(model: SemanticModelV4, proposal: DiagramPr
 		const value = structuredClone(patch.value);
 		if (patch.collection === 'views' && previous) {
 			const view = value as ModelView, live = previous as ModelView;
-			const redirect = (id: string): string => { for (let count = 0; proposal.redirects?.[id] && count < 48; count++) { id = proposal.redirects[id]; } return id; };
+			const redirect = (id: string): string => redirectedElementId(id, proposal.redirects);
 			const retained = new Map<string, ModelView['nodes'][number]>();
 			for (const { elementId } of view.nodes) {
 				const source = live.nodes.find(old => old.elementId === elementId) ?? live.nodes.find(old => redirect(old.elementId) === elementId);
@@ -248,6 +280,7 @@ export function applyDiagramProposal(model: SemanticModelV4, proposal: DiagramPr
 		}
 		replace(candidate, patch.collection, value);
 	}
+	preserveReviewedAssertions(model, candidate, proposal.redirects);
 	preserveAuthoredInteractions(model, candidate);
 	const validated = readSemanticModel(candidate) as SemanticModelV4;
 	const duplicate = identityDiagnostics(model, validated, proposal.patch, false)[0];

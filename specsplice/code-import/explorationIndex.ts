@@ -19,61 +19,106 @@ export function indexScopeRevision(state: CodeImport, prefix = ''): string {
 	return contentHash(canonicalJson(state.files.filter(file => file.file.startsWith(prefix)).map(file => ({ file: file.file, revision: file.revision ?? null, status: file.status }))));
 }
 export function explorationCapabilities(state: CodeImport): ExplorationCapabilities[] {
+	const indexedFiles = new Set(state.semantic?.indexedFiles);
 	return [...new Set(state.files.map(file => file.language ?? 'text'))].sort().map(language => {
-		const files = state.files.filter(file => (file.language ?? 'text') === language), indexed = files.filter(file => state.semantic?.indexedFiles.includes(file.file));
+		const files = state.files.filter(file => (file.language ?? 'text') === language), indexed = files.filter(file => indexedFiles.has(file.file));
 		return { language, syntax: files.some(file => ['parsed', 'partial'].includes(file.status)), definitions: !!indexed.length, references: !!indexed.length, calls: false, controlFlow: false, runtimeObservations: false, indexedFiles: indexed.length, totalFiles: files.length };
 	});
 }
 /** Cursor binds both query and revision; a new file invalidates even an empty result. */
-export function explorationPage<T>(items: T[], revision: string, query: object, cursor?: string, limit = 30): ExplorationPage<T> {
+function pageWindow(revision: string, query: object, cursor?: string, limit = 30) {
 	if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) { throw new Error('pageLimit:1..100'); }
 	const key = contentHash(canonicalJson({ revision, query })); let offset = 0;
 	if (cursor) { const parsed = /^([a-f0-9]{64}):(\d+)$/.exec(cursor); if (!parsed || parsed[1] !== key || !Number.isSafeInteger(Number(parsed[2]))) { throw new Error('staleCursor'); } offset = Number(parsed[2]); }
-	if (offset > items.length) { throw new Error('invalidCursor'); }
-	const page = items.slice(offset, offset + limit), end = offset + page.length;
-	return { items: page, total: items.length, omitted: items.length - page.length, nextCursor: end < items.length ? `${key}:${end}` : null, complete: offset === 0 && end === items.length };
+	return { key, offset, limit };
+}
+function resultPage<T>(items: T[], total: number, window: ReturnType<typeof pageWindow>): ExplorationPage<T> {
+	if (window.offset > total) { throw new Error('invalidCursor'); }
+	const end = window.offset + items.length;
+	return { items, total, omitted: total - items.length, nextCursor: end < total ? `${window.key}:${end}` : null, complete: window.offset === 0 && end === total };
+}
+export function explorationPage<T>(items: T[], revision: string, query: object, cursor?: string, limit?: number): ExplorationPage<T> {
+	const window = pageWindow(revision, query, cursor, limit);
+	return resultPage(items.slice(window.offset, window.offset + window.limit), items.length, window);
 }
 function sourceRecord(file: IndexedFile, revision: string, start: number, end: number, nature: EvidenceRecord['nature'], symbolId?: string): EvidenceRecord {
 	const factIds = symbolId ? [sourceDeclarationFact(symbolId)] : [];
 	return { id: 'evidence:' + contentHash(canonicalJson({ file: file.file, revision, start, end, nature, ...(symbolId ? { symbolId } : {}) })), revision, file: file.file, start, end, encoding: 'utf-16', nature, producer: 'specsplice-source-index', producerVersion: '2', factIds };
 }
-async function contents(state: CodeImport, file: IndexedFile): Promise<{ content: string; revision: string }> {
+async function contents(state: CodeImport, file: IndexedFile, reserveBytes?: (size: number) => void): Promise<{ content: string; revision: string }> {
 	if (file.status === 'excluded' || !isDisclosableSource(file.file)) { throw new Error('outsideDisclosureScope'); }
-	const { content } = await sourceFile(state.sourceRoot, file.file), revision = contentHash(content);
+	const { content } = await sourceFile(state.sourceRoot, file.file, false, reserveBytes);
 	if (content.includes('\0')) { throw new Error('binarySource'); }
+	const revision = contentHash(content);
 	if (file.revision && file.revision !== revision) { throw new Error('staleSourceRevision'); }
 	return { content, revision };
 }
+
+/** Keep the matched range visible even in a minified file or a multiline query. */
+function matchSnippet(content: string, start: number, end: number): string {
+	const before = content.slice(Math.max(0, start - 150), start);
+	const prefix = before.slice(before.lastIndexOf('\n') + 1);
+	const after = content.slice(end, end + 500 - prefix.length - (end - start));
+	const newline = after.indexOf('\n');
+	return prefix + content.slice(start, end) + (newline < 0 ? after : after.slice(0, newline));
+}
 /** Search is local, bounded per file, and never classifies every declaration with a model. */
-export async function searchExplorationSource(state: CodeImport, input: { query: string; mode?: 'text' | 'symbol'; filePrefix?: string; role?: string; cursor?: string; limit?: number }, signal?: AbortSignal): Promise<{ page: ExplorationPage<SourceHit>; query: IndexQuery; diagnostics: { file: string; code: string }[]; coverage: { complete: boolean; scannedBytes: number; maxScannedBytes: number; maxMatches: number } }> {
+export async function searchExplorationSource(state: CodeImport, input: { query: string; mode?: 'text' | 'symbol'; filePrefix?: string; role?: string; cursor?: string; limit?: number }, signal?: AbortSignal): Promise<{ page: ExplorationPage<SourceHit>; query: IndexQuery; diagnostics: { file: string; code: string }[]; coverage: { complete: boolean; scannedBytes: number; maxScannedBytes: number; maxMatches: number; omittedDiagnostics: number } }> {
 	if (!input.query || input.query.length > 200 || (input.filePrefix?.length ?? 0) > 500) { throw new Error('searchQueryLimit'); }
-	let scannedBytes = 0;
+	let scannedBytes = 0, total = 0, omittedDiagnostics = 0;
 	const maxScannedBytes = 16 * 1024 * 1024, maxMatches = 10000;
 	const hits: SourceHit[] = [], diagnostics: { file: string; code: string }[] = [], prefix = input.filePrefix ?? '', query = input.query.toLowerCase();
+	const revision = indexScopeRevision(state, prefix), fingerprint = contentHash(canonicalJson({ query: input.query, mode: input.mode ?? 'text', prefix, role: input.role ?? null }));
+	const window = pageWindow(revision, { fingerprint }, input.cursor, input.limit);
+	const searchLimit = new Error('searchLimitReached:remainingFilesUnexplored');
+	const reserveBytes = (size: number) => {
+		if (size > maxScannedBytes - scannedBytes) { throw searchLimit; }
+		scannedBytes += size;
+	};
+	// Count all eligible matches for pagination, constructing evidence only for the requested page.
+	const includeMatch = (): boolean => {
+		if (total >= maxMatches) { throw searchLimit; }
+		const index = total++;
+		return index >= window.offset && index - window.offset < window.limit;
+	};
 	const pattern = new RegExp(input.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
 	for (const file of state.files) {
 		signal?.throwIfAborted();
-		if (hits.length >= maxMatches || scannedBytes >= maxScannedBytes) { diagnostics.push({ file: file.file, code: 'searchLimitReached:remainingFilesUnexplored' }); break; }
 		if (!file.file.startsWith(prefix) || file.status === 'excluded' || !isDisclosableSource(file.file) || input.role && sourceRole(file.file) !== input.role) { continue; }
+		const role = sourceRole(file.file);
 		try {
 			if (input.mode === 'symbol') {
-				for (const declaration of file.declarations.filter(entry => entry.name.toLowerCase().includes(query))) {
-					hits.push({ evidence: sourceRecord(file, declaration.evidence.revision, declaration.evidence.start, declaration.evidence.end, 'syntax', declaration.id), symbolId: declaration.id, name: declaration.name, text: declaration.header.slice(0, 300), role: sourceRole(file.file) });
+				let checkedSource = false;
+				for (const declaration of file.declarations) {
+					if (!declaration.name.toLowerCase().includes(query)) { continue; }
+					if (!checkedSource) {
+						await contents(state, file, reserveBytes);
+						checkedSource = true;
+					}
+					if (includeMatch()) {
+						hits.push({ evidence: sourceRecord(file, declaration.evidence.revision, declaration.evidence.start, declaration.evidence.end, 'syntax', declaration.id), symbolId: declaration.id, name: declaration.name, text: declaration.header.slice(0, 300), role });
+					}
 				}
 			} else {
-				const { content, revision } = await contents(state, file); scannedBytes += Buffer.byteLength(content); pattern.lastIndex = 0;
+				const { content, revision } = await contents(state, file, reserveBytes); pattern.lastIndex = 0;
 				let match: RegExpExecArray | null;
-				while (hits.length < maxMatches && (match = pattern.exec(content))) {
-					const offset = match.index;
-					const start = Math.max(0, content.lastIndexOf('\n', offset) + 1), lineEnd = content.indexOf('\n', offset), end = Math.min(lineEnd < 0 ? content.length : lineEnd, start + 500);
-					hits.push({ evidence: sourceRecord(file, revision, offset, offset + match[0].length, sourceRole(file.file) === 'documentation' ? 'documentation' : 'text'), text: content.slice(start, end), role: sourceRole(file.file) });
+				while ((match = pattern.exec(content))) {
+					if (includeMatch()) {
+						const start = match.index, end = pattern.lastIndex;
+						hits.push({ evidence: sourceRecord(file, revision, start, end, role === 'documentation' ? 'documentation' : 'text'), text: matchSnippet(content, start, end), role });
+					}
 				}
 			}
-		} catch (error) { diagnostics.push({ file: file.file, code: error instanceof Error ? error.message : 'unavailable' }); }
+		} catch (error) {
+			if (diagnostics.length < 20 || error === searchLimit) {
+				const code = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+				diagnostics.push({ file: file.file, code: code ?? (error instanceof Error ? error.message : 'unavailable') });
+			} else { omittedDiagnostics++; }
+			if (error === searchLimit) { break; }
+		}
 	}
-	const revision = indexScopeRevision(state, prefix), fingerprint = contentHash(canonicalJson({ query: input.query, mode: input.mode ?? 'text', prefix, role: input.role ?? null }));
-	const page = explorationPage(hits, revision, { fingerprint }, input.cursor, input.limit), complete = !diagnostics.length && hits.length < maxMatches; page.complete &&= complete;
-	return { coverage: { complete, scannedBytes, maxScannedBytes, maxMatches }, page, query: { id: 'query:' + contentHash(revision + fingerprint), revision, filePrefix: prefix, fingerprint }, diagnostics };
+	const page = resultPage(hits, total, window), complete = !diagnostics.length; page.complete &&= complete;
+	return { coverage: { complete, scannedBytes, maxScannedBytes, maxMatches, omittedDiagnostics }, page, query: { id: 'query:' + contentHash(revision + fingerprint), revision, filePrefix: prefix, fingerprint }, diagnostics };
 }
 /** Exact ranges stay strict; expose bounds so a caller can repair an out-of-range read. */
 export class ExplorationSourceRangeError extends Error {

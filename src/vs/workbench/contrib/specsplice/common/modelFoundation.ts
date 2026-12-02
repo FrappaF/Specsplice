@@ -37,6 +37,16 @@ export function modelObjects(model: SemanticModelV4): Map<string, object> {
 	return objects;
 }
 
+/** JSON Pointer traversal uses own properties and never interprets labels as instructions. */
+export function readModelField(value: object | undefined, pointer: string): object | string | number | boolean | null | undefined {
+	let current: unknown = value;
+	for (const token of pointer.slice(1).split('/').map(token => token.replaceAll('~1', '/').replaceAll('~0', '~'))) {
+		if (!current || typeof current !== 'object' || !Object.hasOwn(current, token)) { return undefined; }
+		current = (current as Record<string, unknown>)[token];
+	}
+	return current as object | string | number | boolean | null | undefined;
+}
+
 /** A deterministic source index is evidence for AI, never the user-facing diagram model. */
 export function isSourceEvidenceModel(model: SemanticModel): boolean {
 	return model.version !== 5 && model.id.startsWith('code:') && !model.semantics.elements.some(element => element.kind === 'feature');

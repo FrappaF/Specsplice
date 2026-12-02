@@ -65,7 +65,7 @@ export async function runDiagramChat(root: string, configValue: object, messages
 	if (checkpoint) {
 		config.reasoningEffort = checkpointReasoningEffort ?? config.reasoningEffort ?? (config.provider === 'codex' ? defaultDiagramCheckpointReasoningEffort : undefined);
 	}
-	const text = await runCliTurn(root, config, prompt, { mcp, signal, runner, durationMs, progress, checkpoint: !!checkpoint, specialized: !!specialized });
+	const text = await runCliTurn(root, config, prompt, { mcp, signal, runner, durationMs, progress, checkpoint: !!checkpoint });
 	return { text: checkpoint ? text.slice(0, 4096) : text };
 }
 
@@ -86,13 +86,42 @@ interface CliTurnOptions {
 	durationMs?: number;
 	progress?: Progress;
 	checkpoint?: boolean;
-	specialized?: boolean;
 	codeUpdate?: boolean;
+}
+
+/** Codex merges MCP tables with the user's profile. Disable inherited servers just for this invocation. */
+async function codexDiagramMcp(executable: string, directory: string, env: NodeJS.ProcessEnv, runner: typeof runProcess, signal: AbortSignal | undefined, timeoutMs: number): Promise<{ server: string; override: string }> {
+	const invalidProfile = 'Could not verify the configured Codex MCP servers. Check the selected CLI and its MCP configuration before retrying.';
+	let servers: unknown;
+	try {
+		const listed = await runner(executable, ['mcp', 'list', '--json'], directory, { env, signal, timeoutMs: Math.min(timeoutMs, 10_000), maxBytes: 1024 * 1024 });
+		if (listed.code !== 0) { throw new Error(); }
+		servers = JSON.parse(listed.stdout);
+	} catch (error) {
+		signal?.throwIfAborted();
+		if (error instanceof ProcessTimeoutError && timeoutMs <= 10_000) { throw error; }
+		throw new Error(invalidProfile);
+	}
+	if (!Array.isArray(servers)) { throw new Error(invalidProfile); }
+	const disabled: string[] = [];
+	const names = new Set<string>();
+	for (const server of servers) {
+		if (!isRecord(server) || typeof server.name !== 'string' || !server.name || typeof server.enabled !== 'boolean') { throw new Error(invalidProfile); }
+		names.add(server.name);
+		if (server.enabled) { disabled.push(JSON.stringify(server.name) + '={enabled=false}'); }
+	}
+	let server = 'specsplice';
+	if (names.has(server)) {
+		server = 'specsplice_diagrams';
+		for (let suffix = 2; names.has(server); suffix++) { server = 'specsplice_diagrams_' + suffix; }
+	}
+	// Quoted inline-table keys keep dots in server names literal. Dotted CLI key paths split them.
+	return { server, override: 'mcp_servers={' + disabled.join(',') + '}' };
 }
 
 function runCliTurn(root: string, config: ProviderConfig, prompt: string, options: CliTurnOptions & { codeUpdate?: false }): Promise<string>;
 function runCliTurn(root: string, config: ProviderConfig, prompt: string, options: CliTurnOptions & { codeUpdate: true }): Promise<unknown>;
-async function runCliTurn(root: string, config: ProviderConfig, prompt: string, { mcp, signal, runner, durationMs, progress, checkpoint, specialized, codeUpdate }: CliTurnOptions): Promise<unknown> {
+async function runCliTurn(root: string, config: ProviderConfig, prompt: string, { mcp, signal, runner, durationMs, progress, checkpoint, codeUpdate }: CliTurnOptions): Promise<unknown> {
 	const directory = await mkdtemp(join(tmpdir(), codeUpdate ? 'specsplice-code-update-' : 'specsplice-chat-'));
 	try {
 		progress?.({ kind: 'connecting' });
@@ -103,28 +132,31 @@ async function runCliTurn(root: string, config: ProviderConfig, prompt: string, 
 			let end: number;
 			while ((end = pending.indexOf('\n')) >= 0) {
 				const line = pending.slice(0, end); pending = pending.slice(end + 1);
-			let event: { type?: string; subtype?: string; item?: { id?: string; type?: string; text?: string; tool?: string; name?: string }; message?: { id?: string; content?: { type: string; name?: string; text?: string }[] } };
+				let event: { type?: string; subtype?: string; item?: { id?: string; type?: string; text?: string; tool?: string; name?: string }; message?: { id?: string; content?: { type: string; name?: string; text?: string }[] } };
 				try { event = JSON.parse(line); } catch { continue; }
 				if (event?.type === 'error') { progress({ kind: 'waiting' }); }
-				if (['thread.started', 'turn.started'].includes(event?.type ?? '')) { progress({ kind: 'thinking' }); }
-			if (codeUpdate) {
-				if (event?.type === 'system' && event.subtype === 'init') { progress({ kind: 'thinking' }); }
-				const tool = event?.type === 'item.started' ? event.item?.type : undefined;
-				if (tool === 'command_execution' || tool === 'file_change') { progress({ kind: 'tool', tool }); }
-				for (const item of event?.type === 'assistant' ? event.message?.content ?? [] : []) {
-					if (item.type !== 'tool_use') { continue; }
-					if (item.name === 'Edit' || item.name === 'Write') { progress({ kind: 'tool', tool: 'file_change' }); }
-					if (item.name === 'Bash') { progress({ kind: 'tool', tool: 'command_execution' }); }
-					if (item.name === 'Read' || item.name === 'Glob' || item.name === 'Grep') { progress({ kind: 'tool', tool: 'source_inspection' }); }
+				if (['thread.started', 'turn.started'].includes(event?.type ?? '') || event?.type === 'system' && event.subtype === 'init') { progress({ kind: 'thinking' }); }
+				const content = event?.type === 'assistant' && Array.isArray(event.message?.content) ? event.message.content : [];
+				if (codeUpdate) {
+					const tool = event?.type === 'item.started' ? event.item?.type : undefined;
+					if (tool === 'command_execution' || tool === 'file_change') { progress({ kind: 'tool', tool }); }
+					for (const item of content) {
+						if (item?.type !== 'tool_use') { continue; }
+						if (item.name === 'Edit' || item.name === 'Write') { progress({ kind: 'tool', tool: 'file_change' }); }
+						if (item.name === 'Bash') { progress({ kind: 'tool', tool: 'command_execution' }); }
+						if (item.name === 'Read' || item.name === 'Glob' || item.name === 'Grep') { progress({ kind: 'tool', tool: 'source_inspection' }); }
+					}
+					continue;
 				}
-				continue;
-			}
 				if (event?.item?.type === 'mcp_tool_call') { progress({ kind: 'tool', tool: event.item.tool ?? event.item.name }); }
 				if (event?.item?.type === 'agent_message' && typeof event.item.text === 'string') { progress({ kind: 'message', itemId: event.item.id ?? 'response', text: event.item.text.slice(0, checkpoint ? 4096 : 65536) }); }
-				if (event?.type === 'assistant' && event.message?.content) {
-					const content = event.message.content.filter(item => item.type === 'text').map(item => item.text ?? '').join('\n');
-					if (content) { progress({ kind: 'message', itemId: event.message.id ?? 'response', text: content.slice(0, checkpoint ? 4096 : 65536) }); }
+				for (const item of content) {
+					if (item?.type === 'tool_use' && typeof item.name === 'string' && item.name.startsWith('mcp__specsplice__')) {
+						progress({ kind: 'tool', tool: item.name.slice('mcp__specsplice__'.length) });
+					}
 				}
+				const message = content.filter(item => item?.type === 'text' && typeof item.text === 'string').map(item => item.text).join('\n');
+				if (message) { progress({ kind: 'message', itemId: event.message?.id ?? 'response', text: message.slice(0, checkpoint ? 4096 : 65536) }); }
 			}
 		};
 		const env = { ...process.env };
@@ -133,13 +165,19 @@ async function runCliTurn(root: string, config: ProviderConfig, prompt: string, 
 		const schemaPath = join(directory, 'response-schema.json');
 		if (codeUpdate && config.provider === 'codex') { await writeFile(schemaPath, JSON.stringify(codeUpdateResultSchema), { mode: 0o600 }); }
 		const effortOverride = cliReasoningEffortArgs(config.provider, config.reasoningEffort);
-		const args = config.provider === 'codex' ? ['exec', '--model', config.model, ...effortOverride, '--sandbox', mcp ? 'read-only' : 'workspace-write', '--skip-git-repo-check', '--ephemeral', ...[...(mcp ? ['shell_tool', 'unified_exec'] : []), 'apps', 'plugins', 'remote_plugin', 'multi_agent', 'hooks', 'skill_search', 'skill_mcp_dependency_install'].flatMap(feature => ['--disable', feature]), '-c', 'web_search="disabled"', '-c', 'approval_policy="never"', '-c', 'mcp_servers={}', ...(mcp ? ['-c', `mcp_servers.specsplice.command=${JSON.stringify(mcp.command)}`, '-c', `mcp_servers.specsplice.args=${JSON.stringify(mcp.args)}`, '-c', 'mcp_servers.specsplice.required=true', '-c', 'mcp_servers.specsplice.startup_timeout_sec=60'] : []), '--json', ...(codeUpdate ? ['--output-schema', schemaPath] : []), '--output-last-message', output, '-']
-			: ['-p', '--model', config.model, ...effortOverride, '--permission-mode', 'dontAsk', '--tools', mcp ? '' : 'Read,Edit,Write,Bash,Glob,Grep', '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: mcp ? { specsplice: { type: 'stdio', ...mcp } } : {} }), '--allowedTools', mcp ? 'mcp__specsplice__*' : 'Read,Edit,Write,Bash,Glob,Grep', '--setting-sources', '', '--no-session-persistence', ...(codeUpdate ? ['--verbose', '--output-format', 'stream-json', '--json-schema', JSON.stringify(codeUpdateResultSchema)] : ['--output-format', 'json'])];
+		const timeoutMs = Math.min(durationMs ?? 1800000, 5400000);
+		const inspectingProfile = mcp && config.provider === 'codex';
+		const deadline = Date.now() + timeoutMs;
+		const codexMcp = inspectingProfile ? await codexDiagramMcp(config.executable, directory, env, runner, signal, timeoutMs) : { server: 'specsplice', override: 'mcp_servers={}' };
+		const args = config.provider === 'codex' ? ['exec', '--model', config.model, ...effortOverride, '--sandbox', mcp ? 'read-only' : 'workspace-write', '--skip-git-repo-check', '--ephemeral', ...[...(mcp ? ['shell_tool', 'unified_exec'] : []), 'apps', 'plugins', 'remote_plugin', 'multi_agent', 'hooks', 'skill_search', 'skill_mcp_dependency_install'].flatMap(feature => ['--disable', feature]), '-c', 'web_search="disabled"', '-c', 'approval_policy="never"', '-c', codexMcp.override, ...(mcp ? ['-c', `mcp_servers.${codexMcp.server}.command=${JSON.stringify(mcp.command)}`, '-c', `mcp_servers.${codexMcp.server}.args=${JSON.stringify(mcp.args)}`, '-c', `mcp_servers.${codexMcp.server}.required=true`, '-c', `mcp_servers.${codexMcp.server}.startup_timeout_sec=60`] : []), '--json', ...(codeUpdate ? ['--output-schema', schemaPath] : []), '--output-last-message', output, '-']
+			: ['-p', '--model', config.model, ...effortOverride, '--permission-mode', 'dontAsk', '--tools', mcp ? '' : 'Read,Edit,Write,Bash,Glob,Grep', '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: mcp ? { specsplice: { type: 'stdio', ...mcp } } : {} }), '--allowedTools', mcp ? 'mcp__specsplice__*' : 'Read,Edit,Write,Bash,Glob,Grep', '--setting-sources', '', '--no-session-persistence', ...(mcp || codeUpdate ? ['--verbose', '--output-format', 'stream-json'] : ['--output-format', 'json']), ...(codeUpdate ? ['--json-schema', JSON.stringify(codeUpdateResultSchema)] : [])];
 		// The configured provider timeout bounds silence, not the entire active turn.
 		let result: Awaited<ReturnType<typeof runProcess>>;
 		try {
-			// The specialized roles get project data through MCP, without loading project-level agent instructions.
-			result = await runner(config.executable, args, specialized ? directory : root, { input: prompt, signal, env, onOutput, startupTimeoutMs: 45000, idleTimeoutMs: config.timeoutMs, timeoutMs: Math.min(durationMs ?? 1800000, 5400000), maxBytes: 32 * 1024 * 1024, gracefulShutdownMs: 2000 });
+			// Diagram turns receive project data through the scoped MCP server. Starting outside the project prevents implicit CLI instruction and config discovery.
+			const remainingMs = inspectingProfile ? deadline - Date.now() : timeoutMs;
+			if (remainingMs <= 0) { throw new ProcessTimeoutError('deadline'); }
+			result = await runner(config.executable, args, mcp ? directory : root, { input: prompt, signal, env, onOutput, startupTimeoutMs: 45000, idleTimeoutMs: config.timeoutMs, timeoutMs: remainingMs, maxBytes: 32 * 1024 * 1024, gracefulShutdownMs: 2000 });
 		} catch (error) {
 			if (codeUpdate && error instanceof ProcessTimeoutError) {
 				if (error.reason === 'startup') { throw error; }
@@ -167,17 +205,20 @@ async function runCliTurn(root: string, config: ProviderConfig, prompt: string, 
 				const text = await readBoundedText(output, 2 * 1024 * 1024);
 				return codeUpdate ? JSON.parse(text) : text;
 			}
-			if (codeUpdate) {
+			if (mcp || codeUpdate) {
 				const events: unknown[] = result.stdout.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
 				const final = events.filter(event => isRecord(event) && event.type === 'result');
 				if (final.length !== 1 || !isRecord(final[0]) || final[0].is_error === true || final[0].subtype !== 'success') { throw new Error(); }
-				return final[0].structured_output;
+				if (codeUpdate) { return final[0].structured_output; }
+				if (typeof final[0].result !== 'string') { throw new Error(); }
+				return final[0].result;
 			}
 			const response: { result?: string; is_error?: boolean; subtype?: string } = JSON.parse(result.stdout);
 			if (response.is_error || response.subtype !== 'success' || typeof response.result !== 'string') { throw new Error('The assistant did not complete its response. Prepared drafts are retained.'); }
 			return response.result;
 		} catch (error) {
 			if (codeUpdate) { throw new Error('The provider did not return a complete code update result. Review any local edits before retrying.'); }
+			if (mcp) { throw new Error('The assistant did not complete its response. Prepared drafts are retained.'); }
 			throw error;
 		}
 	} finally { await rm(directory, { recursive: true, force: true }); }

@@ -1,3 +1,5 @@
+import { maximumDiagramExplorationBudget } from '../../src/vs/workbench/contrib/specsplice/common/diagramExplorationBudget.ts';
+
 const checkpointPhases = ['discovery', 'planning', 'diagrams', 'audit', 'repair'] as const;
 
 export interface DiagramCheckpoint {
@@ -12,7 +14,8 @@ export interface DiagramCheckpoint {
 export const diagramCheckpointSchema = {
 	type: 'object', additionalProperties: false, required: ['phase', 'toolCalls', 'readBytes'], properties: {
 		phase: { enum: checkpointPhases }, nextFeatureId: { type: 'string', minLength: 1, maxLength: 120 }, nextTaskId: { type: 'string', minLength: 1, maxLength: 120 }, nextFindingId: { type: 'string', minLength: 1, maxLength: 120 },
-		toolCalls: { type: 'integer', minimum: 0, maximum: 1000 }, readBytes: { type: 'integer', minimum: 0 }
+		toolCalls: { type: 'integer', minimum: 0, maximum: maximumDiagramExplorationBudget.maxToolCalls },
+		readBytes: { type: 'integer', minimum: 0, maximum: maximumDiagramExplorationBudget.maxReadBytes }
 	}
 };
 

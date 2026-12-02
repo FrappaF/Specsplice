@@ -58,6 +58,13 @@ test('source inventory is immediately usable, paginated and separated from under
 	assert.equal((await f.tool('specsplice_code_references', { symbolId: search.data.page.items[0].symbolId, direction: 'outgoing' })).data.availability, 'unsupported');
 });
 
+test('inspection omits excluded files from entrypoints and masks their internal revisions', async t => {
+	const f = await fixture(t, { '.specspliceignore': 'package.json\nsrc/main.mjs\n', 'package.json': '{"name":"example"}', 'src/main.mjs': source, 'src/server.mjs': source });
+	const { data } = await f.tool('specsplice_project_inspect', {});
+	const config = data.files.items.find(file => file.path === 'package.json');
+	assert.deepEqual([config.status, config.revision, data.entrypoints.map(entry => entry.file)], ['excluded', null, ['src/server.mjs']]);
+});
+
 test('draft validation, preview and selective publication preserve IDs, manual edits and other drafts', async t => {
 	const f = await fixture(t), read = await readSource(f), request = proposalRequest(read.semanticRevision, read.data.evidence.id);
 	const proposal = await f.tool('specsplice_model_propose', request);
@@ -92,6 +99,38 @@ test('draft validation, preview and selective publication preserve IDs, manual e
 	const updated = await readSnapshot(update.data.snapshot);
 	assert.deepEqual([updated.model.views[0], updated.model.semantics.elements[0]], [snapshot.model.views[0], snapshot.model.semantics.elements[0]]);
 	assert.equal(await readFile(join(f.root, 'src/server.mjs'), 'utf8'), source);
+});
+
+test('only publication can mark a diagram task applied in a standalone session', async t => {
+	const f = await fixture(t);
+	const update = (status: string) => f.tool('specsplice_task_update', { id: 'overview', intent: 'Review the overview', gaps: [], status });
+	assert.deepEqual((await update('running')).diagnostics, []);
+	assert.deepEqual((await update('ready')).diagnostics, []);
+	const result = await update('applied');
+	const session = await readExplorationSession(f.root, f.opened.sessionId);
+	assert.deepEqual([result.diagnostics[0].code, result.diagnostics[0].field, session.tasks[0].status], ['invalidToolArguments', '/status', 'ready']);
+});
+
+test('a session near its storage limit stays readable and rolls back an oversized task update', async t => {
+	const f = await fixture(t);
+	const path = join(f.root, '.ordito', 'exploration', f.opened.sessionId + '.json');
+	const session = await readExplorationSession(f.root, f.opened.sessionId);
+	const limit = 16 * 1024 * 1024;
+	const diagnostic = 'detail'.repeat(700);
+	const prior = { fingerprint: 'fixture', tool: 'specsplice_model_propose', status: 'complete' as const, inputBytes: 2, outputBytes: diagnostic.length, diagnostics: [diagnostic] };
+	const count = Math.floor((limit - 8192) / Buffer.byteLength(JSON.stringify({ ...prior, id: '00000' }) + ','));
+	session.calls = Array.from({ length: count }, (_, index) => ({ ...prior, id: String(index).padStart(5, '0') }));
+	session.budget = { ...maximumDiagramExplorationBudget };
+	session.usage.toolCalls = count;
+	session.usage.readBytes = count * prior.outputBytes;
+	await writeFile(path, JSON.stringify(session));
+	const originalTasks = session.tasks;
+	const rejected = await f.tool('specsplice_task_update', { id: 'overview', intent: 'Review', status: 'running', gaps: Array.from({ length: 20 }, () => 'x'.repeat(1800)) });
+	const resumed = await readExplorationSession(f.root, f.opened.sessionId);
+	assert.deepEqual([rejected.diagnostics[0].code, resumed.tasks, resumed.calls.at(-1)?.diagnostics, resumed.calls.at(-1)?.status],
+		['sessionStorageLimit', originalTasks, ['sessionStorageLimit'], 'complete']);
+	assert.ok((await stat(path)).size <= limit);
+	assert.deepEqual((await f.tool('specsplice_task_update', { id: 'overview', intent: 'Review', status: 'running', gaps: [] })).diagnostics, []);
 });
 
 test('stale source evidence, negative queries, documentation changes and paths are guarded', async t => {
@@ -417,6 +456,9 @@ test('merging descriptive responsibilities redirects all consumers while retaini
 	const first = await executeDiagramExploration(f.context.snapshot, { action: 'publish', sessionId: f.opened.sessionId, proposalId: request.proposalId });
 	const initial = await readSnapshot(first.data.snapshot);
 	initial.model.semantics.elements.find(entry => entry.id === ids['@store']).description = 'Manual source annotation';
+	const reviewed = initial.model.foundation.assertions.find(assertion => assertion.subject.id === ids['@store'] && assertion.field === '/kind');
+	reviewed.provenance = { kind: 'authored', producer: 'designer', revision: 'v1' };
+	reviewed.acceptance = { status: 'accepted', revision: 'v1' };
 	await writeFile(join(initial.directory, 'model.ordito.json'), JSON.stringify(initial.model));
 	const current = await f.tool('specsplice_project_inspect', {}), mergeId = randomUUID();
 	const merge = await f.tool('specsplice_model_propose', { proposalId: mergeId, baseSemanticRevision: current.semanticRevision, readEvidenceIds: [read.data.evidence.id], readObjectIds: [], queryIds: [], commands: [{ kind: 'merge', ref: ids['@api'], sourceId: ids['@store'], evidenceIds: [read.data.evidence.id] }] });
@@ -425,6 +467,7 @@ test('merging descriptive responsibilities redirects all consumers while retaini
 	const merged = await readSnapshot(result.data.snapshot);
 	assert.deepEqual([merged.model.semantics.elements.map(entry => ({ id: entry.id, description: entry.description })), merged.model.semantics.relations, merged.model.views[0].nodes.map(node => node.elementId)], [[{ id: ids['@api'], description: 'Manual source annotation' }], [], [ids['@api']]]);
 	assert.ok(merged.model.foundation.assertions.every(assertion => assertion.subject.id === ids['@api']));
+	assert.deepEqual(merged.model.foundation.assertions.find(assertion => assertion.id === reviewed.id), { ...reviewed, subject: { kind: 'element', id: ids['@api'] } });
 });
 
 test('an invalid draft remains inspectable and a targeted correction preserves its reserved object IDs', async t => {
@@ -435,6 +478,8 @@ test('an invalid draft remains inspectable and a targeted correction preserves i
 	assert.ok(preview.data.diff.items.some(change => change.collection === 'elements' && change.after.name === 'Upload API'));
 	const corrected = await f.tool('specsplice_model_propose', { ...request, proposalId: randomUUID(), supersedes: request.proposalId, commands: [request.commands[0], { ...request.commands[1], viewKind: 'structure', intent: 'A responsibility can be shown without an OO contract' }] });
 	assert.deepEqual([corrected.data.status, corrected.data.aliases], ['ready', invalid.data.aliases]);
+	const outdated = await f.tool('specsplice_model_propose', { ...request, proposalId: randomUUID(), supersedes: request.proposalId });
+	assert.equal(outdated.diagnostics[0].code, 'supersededProposalUnavailable');
 	const summary = await executeDiagramExploration(f.context.snapshot, { action: 'open', sessionId: f.opened.sessionId });
 	assert.deepEqual(summary.data.proposals.map(proposal => proposal.id), [corrected.data.proposalId]);
 	const applied = await executeDiagramExploration(f.context.snapshot, { action: 'publish', sessionId: f.opened.sessionId, proposalId: corrected.data.proposalId });

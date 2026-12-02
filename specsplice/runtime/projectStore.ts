@@ -33,8 +33,13 @@ export async function active(root: string): Promise<string | undefined> {
 }
 
 export async function atomicJson(path: string, value: object): Promise<void> {
+	await atomicText(path, JSON.stringify(value, null, '\t') + '\n');
+}
+
+/** Atomically replace a private artifact using the caller's serialized contents. */
+export async function atomicText(path: string, content: string): Promise<void> {
 	const temporary = `${path}.${randomUUID()}.tmp`;
-	try { await writeFile(temporary, JSON.stringify(value, null, '\t') + '\n', { flag: 'wx', mode: 0o600 }); await rename(temporary, path); }
+	try { await writeFile(temporary, content, { flag: 'wx', mode: 0o600 }); await rename(temporary, path); }
 	finally { await rm(temporary, { force: true }); }
 }
 
