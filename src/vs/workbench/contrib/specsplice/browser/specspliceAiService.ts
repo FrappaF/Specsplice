@@ -14,6 +14,7 @@ export interface SpecspliceDiagramActivity {
 	itemId?: string;
 	kind: 'tool' | 'message';
 	text: string;
+	diagnostics?: string[];
 }
 
 export interface SpecspliceDiagramLiveProgress {
@@ -21,6 +22,7 @@ export interface SpecspliceDiagramLiveProgress {
 	readonly startedAt: number;
 	readonly updatedAt: number;
 	readonly retrying?: boolean;
+	readonly retryReason?: 'timeout' | 'incomplete';
 	readonly activeTool?: string;
 	readonly lastCompletedTool?: string;
 }

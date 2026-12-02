@@ -334,6 +334,82 @@ test('one provider checkpoint cannot read or advance the next feature phase', as
 	]);
 });
 
+test('a C4 detail checkpoint resumes from the staged container overview and repairs the scope without duplicating identities', async t => {
+	const f = await featureFixture(t, { architecture: 'empty' });
+	const evidenceIds = f.purchase.evidenceIds;
+	await f.tool('specsplice_feature_catalog', { features: [f.purchase] });
+	const overview = { ...f.plan('containers', 'Purchase system containers'), viewKind: 'c4Container' };
+	const detail = { ...f.plan('components', 'Purchase API components', [overview.id]), viewKind: 'c4Component', parentId: overview.id };
+	await f.tool('specsplice_diagram_plan', { items: [overview, detail] });
+	const checkpointTools = async (turnId: string) => {
+		const { data } = await f.request({ action: 'status' });
+		const { phase, nextFeatureId, nextTaskId, nextFindingId, usage: { toolCalls, readBytes } } = data;
+		const checkpoint = { phase, nextFeatureId, nextTaskId, nextFindingId, toolCalls, readBytes };
+		return async (tool: string, args: object = {}) => {
+			const result = await f.request({ action: 'tool', tool, arguments: args, checkpoint, turnId });
+			assert.deepEqual(result.diagnostics, []);
+			return result;
+		};
+	};
+	const element = (ref: string, kind: string, name: string, scope?: string) => ({ kind: 'element', ref, element: { kind, name, ...(scope ? { scope } : {}) }, evidenceIds });
+	const ownership = (ref: string, ownerId: string, elementId: string) => ({ kind: 'ownership', ref, ownerId, elementId, role: 'architecture' });
+	const first = await checkpointTools('c4-overview');
+	const started = await first('specsplice_task_update', f.update(overview.id, 'running'));
+	const parent = await first('specsplice_model_propose', {
+		proposalId: 'c4-containers', taskId: overview.id, baseSemanticRevision: started.semanticRevision, readEvidenceIds: evidenceIds, readObjectIds: [], queryIds: [],
+		commands: [
+			element('@system', 'system', 'Purchase system', 'governed'),
+			{ ...element('@api', 'container', 'Purchase API'), element: { kind: 'container', name: 'Purchase API', runtimeKind: 'service' } },
+			element('@store', 'dataStore', 'Logical purchase data'),
+			ownership('@api-owner', '@system', '@api'),
+			ownership('@store-owner', '@system', '@store'),
+			{ kind: 'view', ref: '@view', name: overview.name, viewKind: overview.viewKind, intent: overview.intent, elementIds: ['@system', '@api', '@store'], relationIds: [], subjectId: '@system', contextIds: [] },
+		]
+	});
+	assert.equal(parent.data.status, 'ready');
+	const { '@api': api, '@store': store, '@system': system, '@view': parentView } = parent.data.aliases;
+	await first('specsplice_view_preview', { proposalId: 'c4-containers' });
+	assert.deepEqual((await first('specsplice_task_update', f.update(overview.id, 'ready', 'c4-containers'))).data, { checkpointComplete: true, phase: 'diagrams', nextTaskId: detail.id });
+
+	// A fresh provider turn can resolve the parent and its canonical subject candidates from the persisted draft.
+	const reopened = await f.request({ action: 'open' });
+	assert.equal(reopened.data.nextTaskId, detail.id);
+	const second = await checkpointTools('c4-detail');
+	const inspected = await second('specsplice_project_inspect');
+	assert.deepEqual(inspected.data.exploration.prerequisites, [{
+		taskId: overview.id, status: 'ready', proposalId: 'c4-containers',
+		views: [{ id: parentView, name: overview.name, kind: overview.viewKind, subjectId: system, elementIds: [system, api, store] }]
+	}]);
+	const checked = await second('specsplice_model_query_batch', { queries: [{ collection: 'elements', id: api }, { collection: 'elements', id: store }] });
+	assert.deepEqual(checked.data.results.map(result => result.items[0].kind), ['container', 'dataStore']);
+	const running = await second('specsplice_task_update', f.update(detail.id, 'running'));
+	const childCommands = (ownerId: string) => [
+		element('@component', 'component', 'Purchase service'),
+		ownership('@component-owner', ownerId, '@component'),
+		{ kind: 'relation', ref: '@reserve', relation: { kind: 'dependency', from: '@component', to: store, name: 'Reserves stock' }, evidenceIds },
+	];
+	const view = (subjectId: string, contextId: string) => ({ kind: 'view', ref: '@detail', name: detail.name, viewKind: detail.viewKind, intent: detail.intent, elementIds: [subjectId, '@component', contextId], relationIds: ['@reserve'], subjectId, contextIds: [contextId] });
+	const invalid = await second('specsplice_model_propose', {
+		proposalId: 'c4-detail-invalid', taskId: detail.id, baseSemanticRevision: running.semanticRevision, readEvidenceIds: evidenceIds, readObjectIds: [api, store], queryIds: [],
+		commands: [...childCommands(store), view(store, api)]
+	});
+	assert.equal(invalid.data.status, 'invalid');
+	assert.ok(invalid.data.diagnostics.some(diagnostic => diagnostic.code === 'ownership' && diagnostic.args.includes('invalidOwner')));
+	const repaired = await second('specsplice_model_propose', {
+		proposalId: 'c4-detail-repaired', taskId: detail.id, supersedes: 'c4-detail-invalid', baseSemanticRevision: invalid.semanticRevision, readEvidenceIds: evidenceIds, readObjectIds: [api, store], queryIds: [],
+		commands: [...childCommands(api), view(api, store)]
+	});
+	assert.equal(repaired.data.status, 'ready');
+	assert.deepEqual(repaired.data.aliases, invalid.data.aliases);
+	const preview = await second('specsplice_view_preview', { proposalId: 'c4-detail-repaired' });
+	assert.deepEqual([preview.data.views[0].readiness.reviewable, preview.data.views[0].view.subjectId, preview.data.views[0].view.contextIds], [true, api, [store]]);
+	assert.deepEqual((await second('specsplice_task_update', f.update(detail.id, 'ready', 'c4-detail-repaired'))).data, { checkpointComplete: true, phase: 'planning', nextFeatureId: f.purchase.id });
+	const session = await readExplorationSession(f.root, f.opened.sessionId);
+	assert.deepEqual(session.tasks.map(task => [task.id, task.status]), [[overview.id, 'ready'], [detail.id, 'ready']]);
+	const staged = await f.tool('specsplice_model_query', { collection: 'elements' });
+	assert.deepEqual(staged.items.map(item => item.id).sort(), [system, api, store, repaired.data.aliases['@component']].sort());
+});
+
 test('feature diagrams share stable identities and all audit findings are repaired before publication', async t => {
 	const f = await featureFixture(t);
 	const initial = await active(f.root);

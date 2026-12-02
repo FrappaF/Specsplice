@@ -35,7 +35,7 @@ type TaskState = 'queued' | 'running' | 'waitingContext' | 'waitingUser' | 'bloc
 interface ExplorationTask { id: string; intent: string; status: TaskState; gaps: string[]; proposalId?: string; previewedProposalId?: string }
 const currentToolName = (name: string): string => name.replace(/^(?:ordito|ade)_/, 'specsplice_');
 
-interface ToolReceipt { id: string; fingerprint: string; tool: string; turnId?: string; status: 'running' | 'complete' | 'interrupted'; inputBytes: number; outputBytes: number; durationMs?: number; diagnostics?: string[]; audit?: { revision: string; viewId?: string; nextCursor?: string | null } }
+interface ToolReceipt { id: string; fingerprint: string; tool: string; turnId?: string; checkpoint?: DiagramCheckpoint; status: 'running' | 'complete' | 'interrupted'; inputBytes: number; outputBytes: number; durationMs?: number; diagnostics?: string[]; diagnosticDetails?: string[]; audit?: { revision: string; viewId?: string; nextCursor?: string | null } }
 interface DiagramAudit { sourceRevision: string; draftRevision: string; report: CodeDiagramAuditReport; proposals: DiagramProposal[] }
 export interface DiagramExplorationSession {
 	version: 2; id: string; root: string; projectId: string; created: number; model: string; workflow?: 'project'; plan?: DiagramPlan; runs?: { id: string; model: string; started: number }[];
@@ -142,7 +142,9 @@ function mandatoryC4Blockers(session: DiagramExplorationSession, model: Semantic
 
 function sessionSummary(session: DiagramExplorationSession, blockers: string[]) {
 	const measuredAt = Date.now(), elapsedMs = Math.max(0, measuredAt - session.created);
-	return { sessionId: session.id, model: session.model, workflow: session.workflow, ...featureSessionSummary(session), plan: session.plan, batch: session.workflow === 'project' ? { blockers: [...blockers, ...projectBlockers(session)] } : undefined, budget: session.budget, budgetWindow: { started: session.created, measuredAt, elapsedMs, remainingMs: Math.max(0, session.budget.maxDurationMs - elapsedMs) }, usage: session.usage, budgetStatus: { exhausted: [session.usage.toolCalls >= session.budget.maxToolCalls ? 'calls' : '', session.usage.readBytes >= session.budget.maxReadBytes ? 'bytes' : '', elapsedMs >= session.budget.maxDurationMs ? 'duration' : '', session.usage.turnsObservable && session.usage.modelTurns.length >= session.budget.maxModelTurns ? 'turns' : ''].filter(Boolean) }, tasks: session.tasks, proposals: allProposals(session).filter(proposal => !proposal.supersededBy && !proposal.excludedByPlan && !proposal.discardedReason).map(proposal => ({ id: proposal.id, status: proposal.status, diagnostics: proposal.diagnostics, views: proposal.patch.filter(patch => patch.collection === 'views' && patch.value !== null).map(patch => patch.value) })), instruction: diagramSessionInstruction };
+	const stage = featureStage(session);
+	const checkpointFailures = session.calls.filter(call => call.checkpoint && sameDiagramCheckpoint(stage, call.checkpoint) && call.status === 'complete' && call.diagnostics?.length).slice(-3).map(call => ({ tool: currentToolName(call.tool), diagnostics: savedReceiptDiagnostics(call).slice(0, 2) }));
+	return { sessionId: session.id, model: session.model, workflow: session.workflow, ...featureSessionSummary(session), ...(checkpointFailures.length ? { checkpointFailures } : {}), plan: session.plan, batch: session.workflow === 'project' ? { blockers: [...blockers, ...projectBlockers(session)] } : undefined, budget: session.budget, budgetWindow: { started: session.created, measuredAt, elapsedMs, remainingMs: Math.max(0, session.budget.maxDurationMs - elapsedMs) }, usage: session.usage, budgetStatus: { exhausted: [session.usage.toolCalls >= session.budget.maxToolCalls ? 'calls' : '', session.usage.readBytes >= session.budget.maxReadBytes ? 'bytes' : '', elapsedMs >= session.budget.maxDurationMs ? 'duration' : '', session.usage.turnsObservable && session.usage.modelTurns.length >= session.budget.maxModelTurns ? 'turns' : ''].filter(Boolean) }, tasks: session.tasks, proposals: allProposals(session).filter(proposal => !proposal.supersededBy && !proposal.excludedByPlan && !proposal.discardedReason).map(proposal => ({ id: proposal.id, status: proposal.status, diagnostics: proposal.diagnostics, views: proposal.patch.filter(patch => patch.collection === 'views' && patch.value !== null).map(patch => patch.value) })), instruction: diagramSessionInstruction };
 }
 
 /** A fresh provider turn sees the active plan and compact canonical references to earlier work. */
@@ -150,14 +152,36 @@ function checkpointInspection(session: DiagramExplorationSession, summary: Retur
 	const stage = featureStage(session);
 	const currentFeature = session.featureCatalog?.features.find(feature => feature.id === stage.nextFeatureId);
 	const task = session.tasks.find(task => task.id === stage.nextTaskId);
+	const item = session.plan?.items.find(item => item.id === stage.nextTaskId);
+	// Plan IDs identify tasks, not semantic objects. Supply the canonical views of completed
+	// prerequisites so a detail view can reuse the correct subject from its parent draft.
+	const prerequisites = [...new Set([...(item?.parentId ? [item.parentId] : []), ...item?.dependsOn ?? []])].slice(0, 12).flatMap(taskId => {
+		const prerequisite = session.tasks.find(task => task.id === taskId && ['ready', 'applied'].includes(task.status));
+		const proposal = session.proposals.find(proposal => proposal.id === prerequisite?.proposalId);
+		if (!prerequisite || !proposal) { return []; }
+		const views = model.views.filter(view => proposal.patch.some(patch => patch.collection === 'views' && patch.id === view.id)).map(view => ({ id: view.id, name: view.name, kind: view.kind, ...(view.subjectId ? { subjectId: view.subjectId } : {}), elementIds: view.nodes.map(node => node.elementId) }));
+		return [{ taskId, status: prerequisite.status, proposalId: proposal.id, views }];
+	});
 	return {
 		...stage, currentFeature,
 		features: session.featureCatalog?.features.map(({ id, name, dependsOn, elementId }) => ({ id, name, dependsOn, elementId })),
 		plan: session.plan?.items.map(item => item.id === stage.nextTaskId ? item : { id: item.id, name: item.name, viewKind: item.viewKind, featureId: item.featureId }),
-		task, draft: task?.proposalId ? summary.proposals.find(proposal => proposal.id === task.proposalId) : undefined,
+		task, draft: task?.proposalId ? summary.proposals.find(proposal => proposal.id === task.proposalId) : undefined, prerequisites,
 		reusableObjects: { elements: model.semantics.elements.length, relations: model.semantics.relations.length },
-		blockers: summary.batch?.blockers.slice(0, 12), budgetStatus: summary.budgetStatus
+		blockers: summary.batch?.blockers.slice(0, 12), budgetStatus: summary.budgetStatus, checkpointFailures: summary.checkpointFailures
 	};
+}
+
+/** Keep bounded error details for a resumed provider turn and the local progress UI. */
+function receiptDiagnosticDetails(diagnostics: object[]): string[] {
+	return diagnostics.slice(0, 8).map(diagnostic => {
+		const { code, field, requirement } = diagnostic as { code?: string; field?: string; requirement?: string };
+		return [String(code ?? 'toolFailure').slice(0, 240), field?.slice(0, 160), requirement?.slice(0, 200)].filter(Boolean).join(' — ');
+	});
+}
+
+function savedReceiptDiagnostics(call: ToolReceipt): string[] {
+	return (call.diagnosticDetails ?? call.diagnostics ?? []).slice(0, 8).map(detail => detail.slice(0, 600));
 }
 
 /** Select the command's actual union branch instead of reporting an unrelated merge schema. */
@@ -355,7 +379,7 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		if (session.projectId !== initial.state.projectId) { throw new Error('sessionProjectMismatch'); }
 		const staged = session.workflow === 'project' ? stageDiagramProject(architecture(initial), allProposals(session)) : { model: architecture(initial), blockers: [] };
 		if (session.workflow === 'project') { scheduleMandatoryC4Diagrams(staged.model, session); }
-		const toolActivity = session.calls.slice(-30).map(call => ({ id: call.id, tool: currentToolName(call.tool), turnId: call.turnId, state: call.diagnostics?.length && call.status === 'complete' ? 'failed' : call.status }));
+		const toolActivity = session.calls.slice(-30).map(call => ({ id: call.id, tool: currentToolName(call.tool), turnId: call.turnId, state: call.diagnostics?.length && call.status === 'complete' ? 'failed' : call.status, ...(call.diagnostics?.length ? { diagnostics: savedReceiptDiagnostics(call) } : {}) }));
 		return { version: 2, sessionId: session.id, sourceRevision: initial.state.revision, indexRevision: initial.state.revision, semanticRevision: await diagramModelRevision(staged.model), capabilities: explorationCapabilities(initial.state), data: { ...sessionSummary(session, [...staged.blockers, ...mandatoryC4Blockers(session, staged.model)]), toolActivity }, diagnostics: [] };
 	}
 
@@ -496,7 +520,7 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		if (session.usage.toolCalls >= session.budget.maxToolCalls || session.usage.readBytes >= session.budget.maxReadBytes || Date.now() - session.created >= session.budget.maxDurationMs) { return envelope({}, [{ code: 'sessionBudgetExhausted', recoverable: true }]); }
 		const checkpoint = { evidence: [...session.evidence], queries: [...session.queries], proposals: session.proposals.map(proposal => ({ ...proposal })), tasks: structuredClone(session.tasks), plan: session.plan, featureCatalog: session.featureCatalog, featurePlans: session.featurePlans?.slice(), catalogNeedsRefresh: session.catalogNeedsRefresh, audit: session.audit };
 		const auditRevision = scope?.phase === 'audit' ? contentHash(queryState.revision + auditDraftRevision(model)) : undefined;
-		const call: ToolReceipt = { id: callId, fingerprint, tool, turnId: request.turnId, status: 'running', inputBytes: Buffer.byteLength(JSON.stringify(args)), outputBytes: 0 }, started = Date.now();
+		const call: ToolReceipt = { id: callId, fingerprint, tool, turnId: request.turnId, ...(scope ? { checkpoint: scope } : {}), status: 'running', inputBytes: Buffer.byteLength(JSON.stringify(args)), outputBytes: 0 }, started = Date.now();
 		session.calls.push(call); session.usage.toolCalls++; await save(session);
 		let result: DiagramExplorationResult;
 		try {
@@ -532,6 +556,7 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		// Rejected requests consume calls and returned bytes too. Only the bounded exhaustion response may exceed the remaining data allowance.
 		call.outputBytes = Buffer.byteLength(JSON.stringify(result)); session.usage.readBytes += call.outputBytes;
 		call.diagnostics = result.diagnostics.map(diagnostic => String((diagnostic as { code?: unknown }).code ?? 'toolFailure'));
+		if (call.diagnostics.length) { call.diagnosticDetails = receiptDiagnosticDetails(result.diagnostics); }
 		call.durationMs = Date.now() - started; await save(session); return result;
 	});
 }

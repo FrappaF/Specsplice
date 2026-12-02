@@ -57,7 +57,7 @@ suite('Specsplice imported diagram review', () => {
 		const ai = Object.assign(new (mock<ISpecspliceAiService>())(), {
 			available: true, busy: false, generatingDiagrams: false, diagramExploration: undefined as CodeDiagramExploration | undefined,
 			diagramLiveProgress: { state: 'tool', startedAt: 1, updatedAt: 2, activeTool: 'specsplice_source_read' } as SpecspliceDiagramLiveProgress,
-			diagramActivity: [{ requestId: 'turn', kind: 'message' as const, text: 'Found the checkout module.' }],
+			diagramActivity: [{ requestId: 'turn', kind: 'message' as const, text: 'Found the checkout module.' }, { requestId: 'turn', kind: 'tool' as const, text: 'specsplice_task_update', diagnostics: ['plannedProposalNotPreviewed'] }],
 			resumeDiagrams: async () => { calls.push('start'); }, stopDiagramExploration: () => { calls.push('stop'); },
 			reviewDiagramProposal: async () => { calls.push('review'); }
 		});
@@ -105,7 +105,7 @@ suite('Specsplice imported diagram review', () => {
 		const progress = journey().querySelector('progress.specsplice-explore-progress');
 		assert.ok(progress && !progress.hasAttribute('value'));
 		const activity = disclosure('Activity Details');
-		assert.ok(activity.textContent?.includes('Found the checkout module.'));
+		assert.ok(activity.textContent?.includes('Found the checkout module.') && activity.textContent?.includes('plannedProposalNotPreviewed'));
 		assert.equal(activity.open, false);
 		const log = activity.querySelector<HTMLOListElement>('ol.specsplice-explore-log')!;
 		assert.deepStrictEqual([log.tabIndex, log.getAttribute('aria-label')], [0, 'Recent activity']);
@@ -121,6 +121,9 @@ suite('Specsplice imported diagram review', () => {
 		ai.diagramLiveProgress = { ...ai.diagramLiveProgress, retrying: true };
 		draw();
 		assert.ok(journey().querySelector('.specsplice-explore-live')?.textContent?.includes('Resuming the saved step after the AI provider timed out.'));
+		ai.diagramLiveProgress = { ...ai.diagramLiveProgress, retryReason: 'incomplete' };
+		draw();
+		assert.ok(journey().querySelector('.specsplice-explore-live')?.textContent?.includes('Continuing the unfinished step from its saved progress.'));
 		button('Stop Generation').click();
 		ai.diagramLiveProgress = { ...ai.diagramLiveProgress, state: 'stopping', activeTool: undefined };
 		draw();

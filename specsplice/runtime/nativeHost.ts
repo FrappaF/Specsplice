@@ -122,14 +122,18 @@ export function createCodeEngine(provider?: StructuredProvider, runtime: { elect
 					durationMs = state.budgetWindow?.remainingMs ?? state.budget.maxDurationMs;
 					if (request.checkpoint && (!state.phase || state.phase === 'review')) { return JSON.stringify({ text: '', phase: state.phase }); }
 					if (request.checkpoint && state.phase !== 'review') { checkpoint = state.phase; }
+					const checkpointFailures = checkpoint && state.checkpointFailures?.length ? { recentValidationFailures: state.checkpointFailures } : undefined;
 					if (checkpoint === 'repair') {
-						resumeContext = { nextFindingId: state.nextFindingId };
-					} else if (checkpoint !== 'audit') {
+						resumeContext = { nextFindingId: state.nextFindingId, ...checkpointFailures };
+					} else if (checkpoint === 'audit') {
+						resumeContext = checkpointFailures;
+					} else {
 						resumeContext = state.phase ? {
 							phase: state.phase,
 							nextFeatureId: state.nextFeatureId,
 							nextTaskId: state.nextTaskId,
 							blockers: state.batch?.blockers.slice(0, 12) ?? [],
+							...checkpointFailures,
 						} : {
 							plan: state.plan ? { revision: state.plan.revision, items: state.plan.items.map(item => ({ id: item.id, name: item.name.slice(0, 240), kind: item.viewKind, parentId: item.parentId, dependsOn: item.dependsOn })) } : undefined,
 							tasks: state.tasks.map(task => ({ id: task.id, status: task.status, proposalId: task.proposalId })), blockers: state.batch?.blockers ?? [],

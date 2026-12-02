@@ -98,7 +98,8 @@ export interface CodeDiagramExploration {
 	invalidation?: { evidenceIds: string[]; objectIds: string[]; viewIds: string[]; queryIds: string[] };
 	budget: DiagramExplorationBudget;
 	usage: { toolCalls: number; readBytes: number; modelTurns: string[]; turnsObservable: boolean; inputTokens: null; outputTokens: null };
-	toolActivity?: { id: string; tool: string; turnId?: string; state: 'running' | 'complete' | 'failed' | 'interrupted' }[];
-	tasks: { id: string; intent: string; status: string; gaps: string[]; proposalId?: string }[];
+	toolActivity?: { id: string; tool: string; turnId?: string; state: 'running' | 'complete' | 'failed' | 'interrupted'; diagnostics?: string[] }[];
+	checkpointFailures?: { tool: string; diagnostics: string[] }[];
+	tasks: { id: string; intent: string; status: string; gaps: string[]; proposalId?: string; previewedProposalId?: string }[];
 	proposals: { id: string; status: 'invalid' | 'ready' | 'applied'; diagnostics: { code: string; path: string; args: string[] }[]; views: import('./semanticModel.js').ModelView[] }[];
 }

@@ -502,7 +502,27 @@ test('live progress reads leave the session and in-flight tool receipts untouche
 	assert.deepEqual([result.data.sessionId, await readFile(path, 'utf8'), (await stat(path)).mtimeMs], [f.opened.sessionId, contents, before.mtimeMs]);
 	assert.deepEqual(result.data.toolActivity, [
 		{ id: 'complete-call', tool: 'specsplice_source_search', turnId: 'diagram-turn', state: 'complete' },
-		{ id: 'failed-call', tool: 'specsplice_source_read', turnId: 'diagram-turn', state: 'failed' },
+		{ id: 'failed-call', tool: 'specsplice_source_read', turnId: 'diagram-turn', state: 'failed', diagnostics: ['staleEvidenceRevision'] },
 		{ id: 'active-call', tool: 'specsplice_project_inspect', turnId: 'diagram-turn', state: 'running' }
 	]);
+});
+
+test('progress receipts preserve actionable validation details for the next attempt', async t => {
+	const f = await fixture(t);
+	const request = input => executeDiagramExploration(f.context.snapshot, { sessionId: f.opened.sessionId, ...input });
+	await request({ action: 'open', workflow: 'project', featureWorkflow: true });
+	const checkpoint = { phase: 'discovery', toolCalls: 0, readBytes: 0 };
+	const invalid = await f.tool('specsplice_source_read', { file: 'src/server.mjs', revision: 'unknown', start: -1 }, { checkpoint, turnId: 'diagram-turn' });
+	assert.equal(invalid.diagnostics[0].code, 'invalidToolArguments');
+	const status = await request({ action: 'status' });
+	const receipt = status.data.toolActivity.at(-1);
+	assert.deepEqual([receipt.tool, receipt.turnId, receipt.state, receipt.diagnostics], ['specsplice_source_read', 'diagram-turn', 'failed', ['invalidToolArguments — /start — must be >= 0']]);
+	const failures = [{ tool: receipt.tool, diagnostics: receipt.diagnostics }];
+	assert.deepEqual((await request({ action: 'open' })).data.checkpointFailures, failures);
+	const inspected = await f.tool('specsplice_project_inspect', {}, { checkpoint, turnId: 'retry-turn' });
+	assert.deepEqual(inspected.data.exploration.checkpointFailures, failures);
+	const read = await readSource(f);
+	const catalog = await f.tool('specsplice_feature_catalog', { features: [{ id: 'upload', name: 'Upload', description: 'Upload chart packages', evidenceIds: [read.data.evidence.id], dependsOn: [] }] }, { checkpoint, turnId: 'retry-turn' });
+	assert.deepEqual(catalog.diagnostics, []);
+	assert.equal((await request({ action: 'status' })).data.checkpointFailures, undefined);
 });
