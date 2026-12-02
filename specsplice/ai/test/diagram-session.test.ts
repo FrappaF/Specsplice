@@ -58,6 +58,42 @@ test('source inventory is immediately usable, paginated and separated from under
 	assert.equal((await f.tool('specsplice_code_references', { symbolId: search.data.page.items[0].symbolId, direction: 'outgoing' })).data.availability, 'unsupported');
 });
 
+test('oversized source page requests preserve the bounded evidence, continuation and revision checks', async t => {
+	const content = '😀'.repeat(11000);
+	const f = await fixture(t, { 'src/server.mjs': source, 'README.md': content });
+	const args = { file: 'README.md', revision: contentHash(content), start: 5, end: content.length - 1 };
+	const read = async extra => f.tool('specsplice_source_read', { ...args, ...extra });
+	const capped = await read({ maxChars: 20000 }), explicit = await read({ maxChars: 16384 });
+	assert.deepEqual(capped.diagnostics, []);
+	assert.deepEqual(capped.data, explicit.data);
+	assert.deepEqual([capped.data.evidence.start, capped.data.evidence.end, capped.data.nextStart, capped.data.requestedEnd, capped.data.truncated], [5, 16389, 16389, args.end, true]);
+	const continuation = await read({ start: capped.data.nextStart, maxChars: 20000 });
+	assert.deepEqual([continuation.diagnostics, continuation.data.nextStart, capped.data.text + continuation.data.text], [[], null, content.slice(args.start, args.end)]);
+	assert.equal((await read({ maxChars: 20000, revision: 'stale' })).diagnostics[0].code, 'staleEvidenceRevision');
+	assert.equal((await read({ maxChars: 0 })).diagnostics[0].code, 'invalidToolArguments');
+});
+
+test('single and batched element matches support limits without resolving ambiguous candidates', async t => {
+	const f = await fixture(t);
+	const { id, name } = JSON.parse(await readFile(f.context.model, 'utf8'));
+	const model: SemanticModelV4 = {
+		version: 5, id, name,
+		semantics: { elements: [{ id: 'left', name: 'Orders', kind: 'component' }, { id: 'right', name: 'Orders', kind: 'resource' }], relations: [] },
+		views: [], codeMappings: [], verifications: [], foundation: emptyFoundation()
+	};
+	await writeFile(f.context.model, JSON.stringify(model));
+	const match = { collection: 'elements', match: { name: 'Orders' }, limit: 1 };
+	const single = await f.tool('specsplice_model_query', match);
+	const batch = await f.tool('specsplice_model_query_batch', { queries: [match] });
+	assert.deepEqual([single.diagnostics, batch.diagnostics, batch.data.results], [[], [], [single.data]]);
+	assert.deepEqual([single.data.status, single.data.total, single.data.candidates.map(item => item.id)], ['ambiguous', 2, ['left']]);
+	const conflicts = await f.tool('specsplice_model_query_batch', { queries: [match, { ...match, id: 'right' }, { ...match, collection: 'views' }] });
+	assert.deepEqual(conflicts.diagnostics.map(item => [item.code, item.field]), [['invalidElementLookup', '/queries/1/id'], ['invalidElementLookup', '/queries/2/collection']]);
+	assert.match(conflicts.diagnostics[0].requirement, /inside match/);
+	const stale = await f.tool('specsplice_model_query', { ...match, match: { name: 'Orders', evidenceIds: ['invented'] } });
+	assert.equal(stale.diagnostics[0].code, 'missingEvidence');
+});
+
 test('inspection omits excluded files from entrypoints and masks their internal revisions', async t => {
 	const f = await fixture(t, { '.specspliceignore': 'package.json\nsrc/main.mjs\n', 'package.json': '{"name":"example"}', 'src/main.mjs': source, 'src/server.mjs': source });
 	const { data } = await f.tool('specsplice_project_inspect', {});

@@ -7,8 +7,23 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 const { active } = await import('../runtime/projectStore.ts');
 const { projectMetadataPath } = await import('../runtime/projectPaths.ts');
 const { executeDiagramExploration } = await import('./diagramSession.ts');
-const { checkpointToolAllowed, diagramCheckpointInstruction, specializedDiagramCheckpointInstruction } = await import('./diagramCheckpoint.ts');
+const { completeDraftInstruction, checkpointToolAllowed, diagramCheckpointInstruction, checkpointProposalResult, specializedDiagramCheckpointInstruction } = await import('./diagramCheckpoint.ts');
 const { diagramAuditToolDefinitions, diagramToolDefinitions, diagramSessionInstruction } = await import('../../src/vs/workbench/contrib/specsplice/common/diagramTools.ts');
+
+/** Each substep uses the same durable, budgeted service and checkpoint as its standalone tool. */
+async function proposeAndComplete(run, args) {
+	const draft = await run('specsplice_model_propose', args);
+	if (draft.diagnostics.length || draft.data.status !== 'ready' || draft.data.diagnostics?.length) { return draft; }
+
+	const { proposalId, status, aliases } = draft.data;
+	const preview = await run('specsplice_view_preview', { proposalId }, ':auto-preview');
+	const views = preview.data.views ?? [];
+	let outcome = preview;
+	if (!preview.diagnostics.length && !preview.data.diagnostics?.length && views.length && views.every(view => view.readiness.reviewable && !view.readiness.diagnostics.length && !view.quality.length)) {
+		outcome = await run('specsplice_task_update', { id: args.taskId, proposalId }, ':auto-ready', { indexRevision: preview.indexRevision, semanticRevision: preview.semanticRevision, views: views.map(entry => entry.view) });
+	}
+	return checkpointProposalResult(outcome, { proposalId, status, aliases });
+}
 
 /** One stdio process is pinned to one project; no project switching, model token or global config. */
 export async function createDiagramMcpServer(root, sessionId, options = {}) {
@@ -25,11 +40,28 @@ export async function createDiagramMcpServer(root, sessionId, options = {}) {
 	sessionId = opened.sessionId;
 	const instance = randomUUID();
 	const instruction = specializedDiagramCheckpointInstruction(checkpoint?.phase) ?? (checkpoint ? `${diagramSessionInstruction}\n\n${diagramCheckpointInstruction}` : diagramSessionInstruction);
-	const server = new Server({ name: 'specsplice-diagrams', version: '2.0.0' }, { capabilities: { tools: {} }, instructions: instruction });
-	const tools = checkpoint ? [...diagramToolDefinitions, ...diagramAuditToolDefinitions].filter(tool => checkpointToolAllowed(checkpoint, tool.name)) : diagramToolDefinitions;
-	server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: tools.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema, annotations: { readOnlyHint: tool.readOnly, destructiveHint: false, idempotentHint: tool.readOnly, openWorldHint: false } })) }));
+	const diagramTask = checkpoint?.phase === 'diagrams' && checkpoint.nextTaskId;
+	const server = new Server({ name: 'specsplice-diagrams', version: '2.0.0' }, { capabilities: { tools: {} }, instructions: diagramTask ? instruction + '\n' + completeDraftInstruction : instruction });
+	const definitions = checkpoint ? [...diagramToolDefinitions, ...diagramAuditToolDefinitions].filter(tool => checkpointToolAllowed(checkpoint, tool.name)) : diagramToolDefinitions;
+	const tools = definitions.map(tool => {
+		let { inputSchema, description } = tool;
+		if (diagramTask && tool.name === 'specsplice_model_propose') {
+			inputSchema = { ...inputSchema, properties: { ...inputSchema.properties, completeIfClean: { type: 'boolean', description: 'Also preview and mark the active task ready when all checks pass.' } } };
+			description = completeDraftInstruction + ' ' + description;
+		}
+		return { name: tool.name, description, inputSchema, annotations: { readOnlyHint: tool.readOnly, destructiveHint: false, idempotentHint: tool.readOnly, openWorldHint: false } };
+	});
+	server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
 	server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-		const result = await executeDiagramExploration(snapshot, { action: 'tool', sessionId, tool: request.params.name, arguments: request.params.arguments ?? {}, callId: `${instance}:${extra.requestId}`, ...(checkpoint ? { checkpoint, turnId } : {}) }, extra.signal);
+		const run = (tool, args, suffix = '', cleanPreview) => executeDiagramExploration(snapshot, { action: 'tool', sessionId, tool, arguments: args, callId: `${instance}:${extra.requestId}${suffix}`, ...(checkpoint ? { checkpoint, turnId } : {}) }, extra.signal, cleanPreview);
+		const name = request.params.name, args = request.params.arguments ?? {};
+		let result;
+		if (diagramTask && name === 'specsplice_model_propose' && typeof args.completeIfClean === 'boolean') {
+			const { completeIfClean, ...proposal } = args;
+			result = completeIfClean && proposal.taskId === diagramTask ? await proposeAndComplete(run, proposal) : await run(name, proposal);
+		} else {
+			result = await run(name, args);
+		}
 		return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result, isError: result.diagnostics.length > 0 };
 	});
 	return { server, sessionId };

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 const { importCode } = await import('../importCode.ts');
 const { prepareSync } = await import('../syncCode.ts');
-const { readImportState, readSnapshot, writeSnapshot } = await import('../snapshot.ts');
+const { readExplorationSnapshot, readImportState, readSnapshot, writeSnapshot } = await import('../snapshot.ts');
 const { validateSemanticModel } = await import('../../../src/vs/workbench/contrib/specsplice/common/modelValidation.ts');
 import { samples } from './samples.mjs';
 
@@ -39,6 +39,28 @@ test('all language profiles reuse unmodified syntax and parse only the changed f
 	const changed = await importCode(root, 'languages', { previous: base });
 	assert.deepEqual({ parsed: changed.analysis.parsed, reused: changed.analysis.reused.length, conflicts: prepareSync(base, base.model, changed).report.conflicts }, { parsed: ['checkout.py'], reused: samples.length - 1, conflicts: [] });
 	assert.deepEqual(base.files.find(file => file.language === 'python').declarations.map(item => item.id), changed.files.find(file => file.language === 'python').declarations.map(item => item.id));
+});
+
+test('projection reuse requires unchanged content, inventory and scope and retains the source-derived name', async t => {
+	const { root } = await workspace(t, [['work.py', 'def pay():\n    pass\n'], ['other.py', 'def get():\n    pass\n'], ['.gitignore', '']]);
+	const initial = await importCode(root, 'projection-cache');
+	const editedName = structuredClone(initial);
+	editedName.model.name = 'Old source title';
+	const unchanged = await importCode(root, 'projection-cache', { previous: editedName });
+	assert.deepEqual(unchanged.model, initial.model);
+	assert.deepEqual(unchanged.analysis.reused, ['other.py', 'work.py']);
+
+	await writeFile(join(root, 'work.py'), 'def run():\n    pass\n');
+	await writeFile(join(root, '.gitignore'), 'other.py\n');
+	await writeFile(join(root, 'new.py'), 'def add():\n    pass\n');
+	const changed = await importCode(root, 'projection-cache', { previous: unchanged });
+	assert.notEqual(changed.revision, unchanged.revision);
+	assert.deepEqual(changed.analysis.parsed, ['new.py', 'work.py']);
+	assert.deepEqual(changed.files.map(file => [file.file, file.status]), [['.gitignore', 'configuration'], ['new.py', 'parsed'], ['other.py', 'excluded'], ['work.py', 'parsed']]);
+	assert.deepEqual(changed.model.semantics.elements.map(element => element.name), ['new.py', 'add', 'work.py', 'run']);
+	await rm(join(root, 'new.py'));
+	const removed = await importCode(root, 'projection-cache', { previous: changed });
+	assert.deepEqual(removed.model.semantics.elements.map(element => element.name), ['work.py', 'run']);
 });
 
 test('contract change, exact file move and deletion preserve identity, layout and manual annotations', async t => {
@@ -176,6 +198,55 @@ test('snapshots validate input, detect tampering and leave the previous version 
 	assert.ok(!(await readdir(directory)).includes('stale'));
 	await writeFile(join(output, 'import-state.json'), JSON.stringify({ ...state, adapter: 'corrupted' }));
 	await assert.rejects(readSnapshot(output), /inconsistent import snapshot/);
+});
+
+test('exploration snapshot reuse verifies each current artifact and keeps cached values detached', async t => {
+	const { directory, root } = await workspace(t, [['work.py', 'def pay():\n    pass\n']]);
+	const state = await importCode(root, 'exploration-cache'), output = join(directory, 'snapshot');
+	await writeSnapshot(output, state, state.model);
+	const baseline = await readSnapshot(output);
+	const first = await readExplorationSnapshot(output);
+	assert.deepEqual(first, baseline);
+	first.state.files[0].declarations[0].name = 'Changed by caller';
+	first.model.name = 'Changed by caller';
+	first.commonModel.name = 'Changed by caller';
+	first.commonSources['work.py'].content = 'Changed by caller';
+	assert.deepEqual(await readExplorationSnapshot(output), baseline);
+
+	const editablePath = join(output, 'model.ordito.json');
+	const originalModel = await readFile(editablePath, 'utf8');
+	const editedModel = originalModel.replace('"name": "source"', '"name": "edited"');
+	assert.notEqual(editedModel, originalModel);
+	assert.equal(editedModel.length, originalModel.length);
+	await writeFile(editablePath, editedModel);
+	const edited = await readExplorationSnapshot(output);
+	assert.deepEqual(edited, await readSnapshot(output));
+	assert.equal(edited.model.name, 'edited');
+	assert.notEqual(edited.inputHash, baseline.inputHash);
+
+	for (const [name, diagnostic] of [
+		['snapshot.json', /inconsistent import snapshot/], ['import-state.json', /inconsistent import snapshot/],
+		['code-index.json', /inconsistent import snapshot/], ['common-model.json', /Common model differs/], ['common-code.json', /Common code differs/]
+	]) {
+		const path = join(output, name), original = await readFile(path, 'utf8');
+		await writeFile(path, '{}');
+		await assert.rejects(readExplorationSnapshot(output), diagnostic);
+		await writeFile(path, original);
+		assert.deepEqual(await readExplorationSnapshot(output), edited);
+	}
+	const markerPath = join(output, 'snapshot.json'), sourcesPath = join(output, 'common-code.json');
+	const originalMarker = await readFile(markerPath, 'utf8'), originalSources = await readFile(sourcesPath, 'utf8');
+	const resealed = JSON.parse(originalMarker);
+	resealed.sources = createHash('sha256').update('').digest('hex');
+	await writeFile(sourcesPath, '');
+	await writeFile(markerPath, JSON.stringify(resealed));
+	await assert.rejects(readExplorationSnapshot(output), SyntaxError);
+	await writeFile(sourcesPath, originalSources);
+	await writeFile(markerPath, originalMarker);
+	await writeFile(editablePath, originalModel.replace('exploration-cache', 'another-project'));
+	await assert.rejects(readExplorationSnapshot(output), /different project/);
+	await writeFile(editablePath, originalModel);
+	assert.deepEqual(await readExplorationSnapshot(output), baseline);
 });
 
 test('compact machine indexes and legacy formatted indexes both reopen with intact seals', async t => {

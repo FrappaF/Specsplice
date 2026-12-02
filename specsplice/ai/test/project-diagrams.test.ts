@@ -4,6 +4,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+const { createDiagramMcpServer } = await import('../diagram-mcp.mjs');
 const { createCodeEngine } = await import('../../runtime/nativeHost.ts');
 const { executeDiagramExploration, readExplorationSession } = await import('../diagramSession.ts');
 const { active } = await import('../../runtime/projectStore.ts');
@@ -294,6 +297,51 @@ async function featureFixture(t, options = { architecture: 'complete' }) {
 	return { root, opened, request, call, tool, evidence, purchase, returns, plan, update, proposal, commands };
 }
 
+test('a new generation checkpoint receives its previously read feature source once within the tool response budget', async t => {
+	const f = await featureFixture(t);
+	await f.evidence('purchase.mjs'); // A repeated read of the same range still yields a single excerpt.
+	await f.tool('specsplice_feature_catalog', { features: [f.purchase, f.returns] });
+	await f.tool('specsplice_diagram_plan', { items: [], gaps: ['The existing C4 architecture covers the shared project.'] });
+	const { phase, nextFeatureId, usage } = (await f.request({ action: 'status' })).data;
+	assert.deepEqual([phase, nextFeatureId], ['planning', f.purchase.id]);
+	const inspect = () => f.request({ action: 'tool', tool: 'specsplice_project_inspect', arguments: {}, turnId: 'purchase-plan', checkpoint: { phase, nextFeatureId, toolCalls: usage.toolCalls, readBytes: usage.readBytes } });
+	const response = await inspect();
+	assert.deepEqual(response.diagnostics, []);
+	const source = await readFile(join(f.root, 'purchase.mjs'), 'utf8');
+	assert.deepEqual(response.data.exploration.reusableEvidence, [{ id: f.purchase.evidenceIds[0], file: 'purchase.mjs', revision: contentHash(source), start: 0, end: source.length, text: source }]);
+	const saved = await readExplorationSession(f.root, f.opened.sessionId);
+	assert.equal(saved.usage.readBytes - usage.readBytes, Buffer.byteLength(JSON.stringify(response)));
+	assert.equal(saved.evidence.length, 2);
+	assert.equal((await inspect()).data.exploration.reusableEvidence, undefined);
+	assert.equal((await f.tool('specsplice_project_inspect', {})).exploration.reusableEvidence, undefined);
+});
+
+test('saved source excerpts respect old exact read receipts, disclosure bounds, live revisions and remaining bytes', async t => {
+	const { reusableCheckpointEvidence } = await import('../diagramCheckpointEvidence.ts');
+	const { readSnapshot } = await import('../../code-import/snapshot.ts');
+	const f = await featureFixture(t);
+	const hit = (await f.tool('specsplice_source_search', { query: 'purchase', mode: 'symbol' })).page.items[0];
+	const session = await readExplorationSession(f.root, f.opened.sessionId);
+	const state = (await readSnapshot(join(f.root, '.ordito', 'imports', await active(f.root)))).state;
+	const excerpts = (bytes = 12000) => reusableCheckpointEvidence(state, session, { phase: 'planning', toolCalls: 0, readBytes: 0 }, 'later', bytes);
+	// Older journals recorded only the input fingerprint. A search result is insufficient proof of a prior read.
+	for (const call of session.calls) { delete call.sourceRead; }
+	const initial = await excerpts();
+	assert.deepEqual(initial.map(excerpt => excerpt.id).sort(), [f.purchase.evidenceIds[0], f.returns.evidenceIds[0]].sort());
+	assert.ok(initial.every(excerpt => excerpt.id !== hit.evidence.id));
+	assert.deepEqual(await excerpts(200), []);
+	const limited = await excerpts(Buffer.byteLength(JSON.stringify(initial)) - 1);
+	assert.equal(limited.length, 1);
+	const purchase = state.files.find(file => file.file === 'purchase.mjs');
+	const originalStatus = purchase.status;
+	purchase.status = 'excluded';
+	assert.deepEqual((await excerpts()).map(excerpt => excerpt.file), ['returns.mjs']);
+	purchase.status = originalStatus;
+	await writeFile(join(f.root, 'purchase.mjs'), 'changed on disk');
+	await rm(join(f.root, 'returns.mjs'));
+	assert.deepEqual(await excerpts(), []);
+});
+
 test('feature generation cannot advance a structure-only shared plan to audit without C4 coverage', async t => {
 	const f = await featureFixture(t, { architecture: 'empty' });
 	await f.tool('specsplice_feature_catalog', { features: [] });
@@ -381,6 +429,100 @@ async function c4SystemFixture(t) {
 	};
 	return { ...f, evidenceIds, overview, detail, unrelated, element, ownership, view, overviewCommands, detailCommands, finish };
 }
+
+async function c4CheckpointClient(t, f) {
+	const { data } = await f.request({ action: 'status' });
+	const checkpoint = { phase: data.phase, nextTaskId: data.nextTaskId, toolCalls: data.usage.toolCalls, readBytes: data.usage.readBytes };
+	const { server } = await createDiagramMcpServer(f.root, f.opened.sessionId, { checkpoint, turnId: 'diagram-mcp' });
+	const client = new Client({ name: 'checkpoint-client', version: '1' });
+	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+	await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+	t.after(async () => { await client.close(); await server.close(); });
+	assert.equal((await client.listTools()).tools.find(tool => tool.name === 'specsplice_model_propose')?.inputSchema.properties?.completeIfClean?.type, 'boolean');
+	return async (name, args) => (await client.callTool({ name, arguments: args })).structuredContent;
+}
+
+test('automatic and explicit C4 checkpoint completion preserve identical drafts, IDs and layout', async t => {
+	const f = await c4SystemFixture(t);
+	const journal = join(f.root, '.ordito', 'exploration', f.opened.sessionId + '.json');
+	const initial = await readFile(journal);
+	const taskId = f.overview.id, proposalId = 'c4-overview';
+	let nextId = 0;
+	t.mock.method(globalThis.crypto, 'randomUUID', () => '183d46ee-2a3a-461b-a8c0-' + String(++nextId).padStart(12, '0'));
+	const run = async (automatic: boolean) => {
+		const call = await c4CheckpointClient(t, f);
+		await call('specsplice_task_update', f.update(taskId, 'running'));
+		const proposal = f.proposal(taskId, proposalId, f.overviewCommands(), f.evidenceIds);
+		const submitted = await call('specsplice_model_propose', automatic ? { ...proposal, completeIfClean: true } : proposal);
+		assert.deepEqual(submitted.diagnostics, []);
+		assert.equal(submitted.data.status, 'ready');
+		if (automatic) {
+			assert.equal(submitted.data.checkpointComplete, true);
+			assert.equal(submitted.data.nextTaskId, f.detail.id);
+		} else {
+			assert.equal(submitted.data.checkpointComplete, undefined);
+			await call('specsplice_view_preview', { proposalId });
+			assert.equal((await call('specsplice_task_update', f.update(taskId, 'ready', proposalId))).data.checkpointComplete, true);
+		}
+		const saved = await readExplorationSession(f.root, f.opened.sessionId);
+		const calls = saved.calls.filter(call => call.turnId === 'diagram-mcp');
+		assert.deepEqual(calls.map(call => call.tool), ['specsplice_task_update', 'specsplice_model_propose', 'specsplice_view_preview', 'specsplice_task_update']);
+		assert.equal(calls.filter(call => /:auto-(?:ready|preview)$/.test(call.id)).length, automatic ? 2 : 0);
+		const review = await f.request({ action: 'review' });
+		assert.equal(review.data.views.length, 1);
+		return { proposals: saved.proposals, tasks: saved.tasks, views: review.data.views, aliases: submitted.data.aliases };
+	};
+	const manual = await run(false);
+	await writeFile(journal, initial);
+	nextId = 0;
+	assert.deepEqual(await run(true), manual);
+});
+
+test('automatic completion keeps a saved proposal resumable after a budget stop and preserves task gaps', async t => {
+	const f = await c4SystemFixture(t);
+	const call = await c4CheckpointClient(t, f), taskId = f.overview.id, proposalId = 'scoped';
+	const gaps = ['Clarify the external integration.'];
+	await call('specsplice_task_update', { ...f.update(taskId, 'running'), gaps });
+	const propose = (id, commands) => call('specsplice_model_propose', { ...f.proposal(taskId, id, commands, f.evidenceIds), completeIfClean: true });
+	assert.equal((await propose('unscoped', f.overviewCommands(false))).diagnostics[0].code, 'mandatoryC4ScopeRequired');
+	const { data: before } = await f.request({ action: 'status' });
+	await f.request({ action: 'budget', budget: { ...before.budget, maxToolCalls: before.usage.toolCalls + 1 } });
+	const submitted = await propose(proposalId, f.overviewCommands());
+	assert.deepEqual([submitted.diagnostics[0].code, submitted.data.proposalId, submitted.data.status], ['sessionBudgetExhausted', proposalId, 'ready']);
+	const pending = await f.request({ action: 'status' });
+	assert.deepEqual([pending.data.tasks[0].status, pending.data.tasks[0].proposalId, pending.data.tasks[0].previewedProposalId], ['running', proposalId, undefined]);
+	await f.request({ action: 'budget', budget: before.budget });
+	const retry = await propose(proposalId, f.overviewCommands());
+	assert.deepEqual([retry.diagnostics[0].code, retry.data.gaps], ['diagramTaskNeedsReview', gaps]);
+	const saved = await readExplorationSession(f.root, f.opened.sessionId);
+	assert.deepEqual([saved.tasks[0].status, saved.tasks[0].previewedProposalId, saved.tasks[0].gaps, saved.proposals.length], ['running', proposalId, gaps, 1]);
+	const ready = await call('specsplice_task_update', f.update(taskId, 'ready', proposalId));
+	assert.deepEqual([ready.diagnostics, ready.data.checkpointComplete], [[], true]);
+});
+
+test('a layout-only change after preview needs another preview before automatic completion', async t => {
+	const f = await c4SystemFixture(t);
+	const taskId = f.overview.id, proposalId = 'c4-overview';
+	await f.tool('specsplice_task_update', f.update(taskId, 'running'));
+	await f.tool('specsplice_model_propose', f.proposal(taskId, proposalId, f.overviewCommands(), f.evidenceIds));
+	const preview = await f.call('specsplice_view_preview', { proposalId });
+	assert.deepEqual(preview.diagnostics, []);
+	const saved = await readExplorationSession(f.root, f.opened.sessionId);
+	const view = saved.proposals[0].patch.find(change => change.collection === 'views')!.value as { nodes: { x: number }[] };
+	view.nodes[0].x += 10;
+	await writeFile(join(f.root, '.ordito', 'exploration', saved.id + '.json'), JSON.stringify(saved));
+	const current = await f.request({ action: 'status' });
+	assert.equal(current.semanticRevision, preview.semanticRevision);
+	const snapshot = join(f.root, '.ordito', 'imports', (await active(f.root))!);
+	const checkpoint = { phase: 'diagrams' as const, nextTaskId: taskId, toolCalls: saved.usage.toolCalls, readBytes: saved.usage.readBytes };
+	const request = { sessionId: saved.id, action: 'tool' as const, tool: 'specsplice_task_update', arguments: { id: taskId, proposalId }, checkpoint, turnId: 'diagram-mcp' };
+	const ready = (result) => executeDiagramExploration(snapshot, request, undefined, { semanticRevision: result.semanticRevision, indexRevision: result.indexRevision, views: result.data.views.map(entry => entry.view) });
+	assert.equal((await ready(preview)).diagnostics[0].code, 'diagramPreviewChanged');
+	assert.equal((await f.request({ action: 'status' })).data.tasks[0].status, 'running');
+	const fresh = await f.call('specsplice_view_preview', { proposalId });
+	assert.equal(fresh.data.views[0].view.nodes[0].x, view.nodes[0].x);
+	assert.deepEqual((await ready(fresh)).data, { checkpointComplete: true, phase: 'diagrams', nextTaskId: f.detail.id });
+});
 
 test('ordinary descriptive C4 tasks validate scope and architecture before accepting ready drafts', async t => {
 	const f = await c4SystemFixture(t);
@@ -560,6 +702,7 @@ test('a C4 detail checkpoint resumes from the staged container overview and repa
 	assert.equal(reopened.data.nextTaskId, detail.id);
 	const second = await checkpointTools('c4-detail');
 	const inspected = await second('specsplice_project_inspect');
+	assert.deepEqual(inspected.data.proposalGuide.commandExample, { kind: 'ownership', ref: '@owns', ownerId: '<canonical subject ID>', elementId: '<owned element ID>', role: 'architecture' });
 	assert.deepEqual(inspected.data.exploration.prerequisites, [{
 		taskId: overview.id, status: 'ready', proposalId: 'c4-containers',
 		views: [{ id: parentView, name: overview.name, kind: overview.viewKind, subjectId: system, elementIds: [system, api, store] }]

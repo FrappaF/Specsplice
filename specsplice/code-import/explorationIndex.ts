@@ -133,8 +133,9 @@ export async function readExplorationSource(state: CodeImport, input: { file?: s
 	const declaration = file.declarations.find(entry => entry.id === input.symbolId), { content, revision } = await contents(state, file);
 	if (revision !== input.revision) { throw new Error('staleEvidenceRevision'); }
 	const start = input.start ?? declaration?.evidence.start ?? 0, end = input.end ?? declaration?.evidence.end ?? content.length, maxChars = input.maxChars ?? 8192;
-	if (![start, end, maxChars].every(Number.isSafeInteger) || start < 0 || end < start || end > content.length || maxChars < 1 || maxChars > 16384) { throw new ExplorationSourceRangeError({ start, end, fileLength: content.length, maxChars, maxAllowedChars: 16384 }); }
-	const stop = Math.min(end, start + maxChars);
+	const maxAllowedChars = 16384;
+	if (![start, end, maxChars].every(Number.isSafeInteger) || start < 0 || end < start || end > content.length || maxChars < 1) { throw new ExplorationSourceRangeError({ start, end, fileLength: content.length, maxChars, maxAllowedChars }); }
+	const stop = Math.min(end, start + Math.min(maxChars, maxAllowedChars));
 	const wholeDeclaration = declaration && start === declaration.evidence.start && stop === declaration.evidence.end ? declaration.id : undefined;
 	return { evidence: sourceRecord(file, revision, start, stop, sourceRole(file.file) === 'documentation' ? 'documentation' : declaration ? 'syntax' : 'text', wholeDeclaration), text: content.slice(start, stop), requestedEnd: end, nextStart: stop < end ? stop : null, truncated: stop < end, role: sourceRole(file.file) };
 }

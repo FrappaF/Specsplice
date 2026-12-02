@@ -11,6 +11,16 @@ import { createDiagramMcpServer } from '../diagram-mcp.mjs';
 const { createCodeEngine } = await import('../../runtime/nativeHost.ts');
 const { lock } = await import('../../runtime/projectStore.ts');
 
+test('combined tool responses retain the preview diagnostics at the byte limit', async () => {
+	const { checkpointProposalResult, maxDiagramToolResponseBytes } = await import('../diagramCheckpoint.ts');
+	const outcome = { data: { proposalId: 'draft', text: '' }, diagnostics: [{ code: 'warning' }] };
+	const proposal = { proposalId: 'draft', status: 'ready', aliases: { '@view': 'view-1' } };
+	assert.deepEqual(checkpointProposalResult(outcome, proposal).data.aliases, proposal.aliases);
+	outcome.data.text = 'é'.repeat(Math.floor((maxDiagramToolResponseBytes - Buffer.byteLength(JSON.stringify(outcome))) / 2));
+	assert.ok(Buffer.byteLength(JSON.stringify(outcome)) <= maxDiagramToolResponseBytes);
+	assert.equal(checkpointProposalResult(outcome, proposal), outcome);
+});
+
 test('a checkpoint MCP process can connect through an installation alias while a project write is in progress', async t => {
 	const directory = await realpath(await mkdtemp(join(tmpdir(), 'specsplice-mcp-')));
 	const client = new Client({ name: 'checkpoint-client', version: '1' });

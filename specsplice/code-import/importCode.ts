@@ -276,7 +276,7 @@ function relocateFile(projectId: string, previous: IndexedFile, path: string): I
 }
 
 /** Checks the baseline projection before any cached facts can be consumed. */
-export function validateProjection(snapshot: CodeImport): void {
+export function validateProjection(snapshot: CodeImport): SemanticModel {
 	const manifest = snapshot.files.map(file => [file.file, file.status, file.revision ?? '']);
 	const revision = hash(JSON.stringify(snapshot.scope ? { scope: snapshot.scope, files: manifest } : manifest));
 	if (revision !== snapshot.revision) { throw new Error('Import state has an inconsistent source manifest'); }
@@ -285,9 +285,11 @@ export function validateProjection(snapshot: CodeImport): void {
 		if (expected.declarations.some((item, index) => item.sourceId !== file.declarations[index].sourceId)) { throw new Error('Import state has inconsistent source identities'); }
 	}
 	if (snapshot.semantic) { validateSemanticGraph(snapshot.semantic, snapshot.files, snapshot.revision, snapshot.projectId); }
-	if (!isDeepStrictEqual(projectModel(snapshot.projectId, snapshot.model.name, snapshot.files, snapshot.semantic), snapshot.model)) {
+	const projection = projectModel(snapshot.projectId, snapshot.model.name, snapshot.files, snapshot.semantic);
+	if (!isDeepStrictEqual(projection, snapshot.model)) {
 		throw new Error('Import state does not match its generated model');
 	}
+	return projection;
 }
 
 /** Reads a bounded source inventory. Does not follow symlinks, execute builds, or write files. */
@@ -298,7 +300,7 @@ export async function importCode(root: string, projectId: string, options: Impor
 	const previous = options.previous;
 	const scope = readSourceScope(options.scope ?? previous?.scope ?? defaultScope);
 	if (previous && (previous.projectId !== projectId || previous.sourceRoot !== root)) { throw new Error('Import state belongs to a different source root or project'); }
-	if (previous) { validateProjection(previous); }
+	const previousProjection = previous ? validateProjection(previous) : undefined;
 	const cacheCompatible = previous?.adapter === adapter && isDeepStrictEqual(previous.scope ?? defaultScope, scope);
 	const cachedFiles = new Map(cacheCompatible ? previous.files.map(file => [file.file, file]) : []);
 	const reserved = new Set(previous?.model.semantics.elements.map(element => element.id));
@@ -410,5 +412,9 @@ export async function importCode(root: string, projectId: string, options: Impor
 	const revision = hash(JSON.stringify({ scope, files: files.map(file => [file.file, file.status, file.revision ?? '']) }));
 	const semantic = previous?.semantic && cacheCompatible && previous.revision === revision ? structuredClone(previous.semantic) : undefined;
 	if (previous?.semantic && !semantic) { analysis.semanticInvalidated = true; }
-	return { version: 1, adapter, projectId, sourceRoot: root, revision, scope, excludedDirectories: [...scope.excludedDirectories], files, model: projectModel(projectId, basename(root), files, semantic), analysis, ...(semantic ? { semantic } : {}) };
+	// The prior projection has already been reconstructed and validated above. Reuse it when the
+	// full byte manifest and scope are unchanged and no declarations or identities were rebuilt.
+	const unchanged = previousProjection && cacheCompatible && previous?.revision === revision && previousProjection.name === basename(root)
+		&& !analysis.parsed.length && !analysis.renamed.length && !options.renameHints?.length;
+	return { version: 1, adapter, projectId, sourceRoot: root, revision, scope, excludedDirectories: [...scope.excludedDirectories], files, model: unchanged ? previousProjection : projectModel(projectId, basename(root), files, semantic), analysis, ...(semantic ? { semantic } : {}) };
 }
