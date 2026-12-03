@@ -35,6 +35,7 @@ import { Extensions as ConfigurationMigrationExtensions, IConfigurationMigration
 import { SpecspliceDiagramLayout } from './specspliceDiagramLayout.js';
 import { IWorkbenchLayoutService, Parts } from '../../../services/layout/browser/layoutService.js';
 import { IConfigurationService, ConfigurationTarget } from '../../../../platform/configuration/common/configuration.js';
+import { AgentHostGitHubAutoAuthenticationEnabledSettingId } from '../../../../platform/agentHost/common/agentService.js';
 import { defaultDiagramCheckpointTimeoutMinutes, maxDiagramCheckpointTimeoutMinutes } from '../common/codeBridge.js';
 import { aiReasoningEffortSetting, cliReasoningEfforts } from '../common/aiReasoningEffort.js';
 import { diagramCheckpointReasoningEffortSetting, diagramCheckpointTimeoutSetting, diagramExplorationBudgetSetting } from '../common/diagramExplorationSettings.js';
@@ -246,6 +247,7 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 		'workbench.startupEditor': 'specspliceHome',
 		'workbench.welcomePage.experimentalOnboarding': false,
 		'workbench.secondarySideBar.defaultVisibility': 'hidden',
+		[AgentHostGitHubAutoAuthenticationEnabledSettingId]: false,
 		'files.readonlyInclude': Object.fromEntries(specspliceMetadataNames.flatMap(name => [
 			[`**/${name}/reports/**`, true],
 			[`**/${name}/structural/sessions/*/review/**`, true],

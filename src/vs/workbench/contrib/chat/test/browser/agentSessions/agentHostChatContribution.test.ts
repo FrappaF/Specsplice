@@ -46,7 +46,7 @@ import { AgentHostProtocolClient } from '../../../../../../platform/agentHost/br
 import { IAgentHostResourceService } from '../../../../../../platform/agentHost/common/agentHostResourceService.js';
 import { type IProtocolTransport } from '../../../../../../platform/agentHost/common/state/sessionTransport.js';
 import { PROTOCOL_VERSION } from '../../../../../../platform/agentHost/common/state/protocol/version/registry.js';
-import { IAgentCreateChatRequestOptions, IAgentCreateSessionConfig, IAgentHostService, IAgentSessionMetadata, AgentHostMcpToolRoutingEnabledSettingId, AgentSession } from '../../../../../../platform/agentHost/common/agentService.js';
+import { IAgentCreateChatRequestOptions, IAgentCreateSessionConfig, IAgentHostService, IAgentSessionMetadata, AgentHostGitHubAutoAuthenticationEnabledSettingId, AgentHostMcpToolRoutingEnabledSettingId, AgentSession, GITHUB_COPILOT_PROTECTED_RESOURCE, GITHUB_REPO_PROTECTED_RESOURCE } from '../../../../../../platform/agentHost/common/agentService.js';
 import { CanvasState } from '../../../../../../platform/agentHost/common/state/protocol/channels-canvas/state.js';
 import { ICanvas } from '../../../../canvases/common/canvas.js';
 import { SessionConfigKey } from '../../../../../../platform/agentHost/common/sessionConfigKeys.js';
@@ -82,7 +82,7 @@ import { AccessibilitySignal, IAccessibilitySignalService } from '../../../../..
 import { IProgress, IProgressNotificationOptions, IProgressService, IProgressStep } from '../../../../../../platform/progress/common/progress.js';
 import { ITelemetryService } from '../../../../../../platform/telemetry/common/telemetry.js';
 import { NullTelemetryService } from '../../../../../../platform/telemetry/common/telemetryUtils.js';
-import { IAuthenticationService } from '../../../../../services/authentication/common/authentication.js';
+import { AuthenticationProviderInformation, AuthenticationSessionsChangeEvent, IAuthenticationService } from '../../../../../services/authentication/common/authentication.js';
 import { IAuthenticationMcpAccessService } from '../../../../../services/authentication/browser/authenticationMcpAccessService.js';
 import { IAuthenticationMcpService } from '../../../../../services/authentication/browser/authenticationMcpService.js';
 import { IAuthenticationMcpUsageService } from '../../../../../services/authentication/browser/authenticationMcpUsageService.js';
@@ -22896,6 +22896,81 @@ suite('AgentHostChatContribution', () => {
 				}) as unknown as IAuthenticationService['getSessions'],
 			};
 		}
+
+		test('local GitHub automatic authentication can be disabled without dropping advertised resources or on-demand authentication', async () => {
+			const enterpriseCopilot: ProtectedResourceMetadata = { ...GITHUB_COPILOT_PROTECTED_RESOURCE, resource: 'https://api.example.ghe.com', authorization_servers: ['https://example.ghe.com/login/oauth'] };
+			const enterpriseRepo: ProtectedResourceMetadata = { ...GITHUB_REPO_PROTECTED_RESOURCE, resource: 'https://api.example.ghe.com/repos', authorization_servers: ['https://example.ghe.com/login/oauth'] };
+			const gitHubResources = [GITHUB_COPILOT_PROTECTED_RESOURCE, GITHUB_REPO_PROTECTED_RESOURCE, enterpriseCopilot, enterpriseRepo];
+			const otherResource: ProtectedResourceMetadata = { resource: 'https://api.github.com/session', authorization_servers: ['https://github.com/login/oauth'], scopes_supported: ['session:read'] };
+			const lookups: string[] = [];
+			const providerRegistration = disposables.add(new Emitter<AuthenticationProviderInformation>());
+			const { instantiationService, agentHostService } = createTestServices(disposables, undefined, {
+				...tokenAuthService({ current: 'token' }),
+				onDidRegisterAuthenticationProvider: providerRegistration.event,
+				getOrActivateProviderIdForServer: async (_server, resource) => { lookups.push(resource!.toString()); return 'github'; },
+			});
+			const setting = AgentHostGitHubAutoAuthenticationEnabledSettingId;
+			const configurationService = new TestConfigurationService({ [setting]: false });
+			disposables.add(configurationService.onDidChangeConfigurationEmitter);
+			instantiationService.stub(IConfigurationService, configurationService);
+			agentHostService.setAuthenticationPending(true);
+			disposables.add(instantiationService.createInstance(AgentHostContribution));
+			const agents = [{ ...protectedAgents()[0], protectedResources: gitHubResources }];
+			agentHostService.setRootState({ agents, activeSessions: 0 });
+			agentHostService.setRootState({ agents, activeSessions: 1 });
+			providerRegistration.fire({ id: 'github', label: 'GitHub' });
+			await timeout(0);
+			assert.deepStrictEqual({ lookups, calls: agentHostService.authenticateCalls, pending: agentHostService.authenticationPending.get(), resources: agents[0].protectedResources }, { lookups: [], calls: [], pending: false, resources: gitHubResources });
+
+			agentHostService.fireNotification(authRequiredNotification(GITHUB_REPO_PROTECTED_RESOURCE));
+			await timeout(0);
+			assert.deepStrictEqual(agentHostService.authenticateCalls, [{ resource: GITHUB_REPO_PROTECTED_RESOURCE.resource, scopes: GITHUB_REPO_PROTECTED_RESOURCE.scopes_supported, token: 'token' }]);
+			lookups.length = 0;
+			agentHostService.setRootState({ agents: [{ ...agents[0], protectedResources: [...gitHubResources, otherResource] }], activeSessions: 1 });
+			await timeout(0);
+			assert.deepStrictEqual([...new Set(lookups)], [otherResource.resource]);
+
+			lookups.length = 0;
+			await configurationService.setUserConfiguration(setting, true);
+			configurationService.onDidChangeConfigurationEmitter.fire({ source: ConfigurationTarget.USER, affectedKeys: new Set([setting]), change: { keys: [setting], overrides: [] }, affectsConfiguration: key => key === setting });
+			await timeout(0);
+			assert.deepStrictEqual(new Set(lookups), new Set([...gitHubResources, otherResource].map(resource => resource.resource)));
+			assert.deepStrictEqual(new Set(agentHostService.authenticateCalls.map(call => call.resource)), new Set([...gitHubResources, otherResource].map(resource => resource.resource)));
+		});
+
+		test('local GitHub automatic authentication opt-out preserves removed-session revocation', async () => {
+			const sessionsChanged = disposables.add(new Emitter<{ providerId: string; label: string; event: AuthenticationSessionsChangeEvent }>());
+			const session = { id: 'repo-session', account: { id: 'account', label: 'Account' }, scopes: ['repo'], accessToken: 'token' };
+			let signedIn = true;
+			const { instantiationService, agentHostService } = createTestServices(disposables, undefined, {
+				onDidChangeSessions: sessionsChanged.event,
+				getOrActivateProviderIdForServer: async () => 'github',
+				getSessions: async () => signedIn ? [session] : [],
+			}, undefined, undefined, false, undefined, { [AgentHostGitHubAutoAuthenticationEnabledSettingId]: false });
+			disposables.add(instantiationService.createInstance(AgentHostContribution));
+			agentHostService.setRootState({ agents: [{ ...protectedAgents()[0], protectedResources: [GITHUB_REPO_PROTECTED_RESOURCE] }], activeSessions: 0 });
+			agentHostService.fireNotification(authRequiredNotification(GITHUB_REPO_PROTECTED_RESOURCE));
+			await timeout(0);
+			signedIn = false;
+			sessionsChanged.fire({ providerId: 'github', label: 'GitHub', event: { added: undefined, removed: [session], changed: undefined } });
+			await timeout(0);
+			assert.deepStrictEqual(agentHostService.authenticateCalls, [
+				{ resource: GITHUB_REPO_PROTECTED_RESOURCE.resource, scopes: ['repo'], token: 'token' },
+				{ resource: GITHUB_REPO_PROTECTED_RESOURCE.resource, scopes: ['repo'], token: '' },
+			]);
+		});
+
+		test('local GitHub automatic authentication opt-out does not change remote authentication', async () => {
+			const { instantiationService, agentHostService } = createTestServices(disposables, undefined, tokenAuthService({ current: 'token' }), undefined, undefined, false, undefined, { [AgentHostGitHubAutoAuthenticationEnabledSettingId]: false });
+			instantiationService.stub(IWorkbenchEnvironmentService, { isSessionsWindow: false, remoteAuthority: 'wsl+Ubuntu' });
+			disposables.add(instantiationService.createInstance(AgentHostContribution));
+			agentHostService.setRootState({ agents: [{ ...protectedAgents()[0], protectedResources: [GITHUB_COPILOT_PROTECTED_RESOURCE, GITHUB_REPO_PROTECTED_RESOURCE] }], activeSessions: 0 });
+			await timeout(0);
+			assert.deepStrictEqual(agentHostService.authenticateCalls, [
+				{ resource: GITHUB_COPILOT_PROTECTED_RESOURCE.resource, scopes: GITHUB_COPILOT_PROTECTED_RESOURCE.scopes_supported, token: 'token' },
+				{ resource: GITHUB_REPO_PROTECTED_RESOURCE.resource, scopes: GITHUB_REPO_PROTECTED_RESOURCE.scopes_supported, token: 'token' },
+			]);
+		});
 
 		test('does not re-authenticate when token unchanged across rootState changes', async () => {
 			const tokenRef = { current: 'tok-1' };

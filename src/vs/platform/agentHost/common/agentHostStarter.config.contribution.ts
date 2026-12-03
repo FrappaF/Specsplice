@@ -16,6 +16,7 @@ import {
 	AgentHostAutoAttachPullRequestsSettingId,
 	AgentHostByokModelsEnabledSettingId,
 	CanvasesEnabledSettingId,
+	AgentHostGitHubAutoAuthenticationEnabledSettingId,
 	AgentHostGitHubMcpServerEnabledSettingId,
 	AgentHostComputerUseEnabledSettingId,
 	AgentHostMcpToolRoutingEnabledSettingId,
@@ -314,6 +315,13 @@ configurationRegistry.registerConfiguration({
 			tags: ['experimental', 'advanced'],
 			experiment: { mode: 'startup' },
 			agentHost: { key: AgentHostGitHubMcpServerEnabledConfigKey },
+		},
+		[AgentHostGitHubAutoAuthenticationEnabledSettingId]: {
+			type: 'boolean',
+			description: nls.localize('chat.agentHost.githubAutoAuthentication.enabled', "When enabled, the local agent host proactively resolves signed-in GitHub credentials for Copilot and repository integrations. When disabled, those credentials are resolved on demand when an operation requires them."),
+			default: true,
+			scope: ConfigurationScope.APPLICATION,
+			tags: ['advanced'],
 		},
 		[AgentHostComputerUseEnabledSettingId]: {
 			type: 'boolean',
