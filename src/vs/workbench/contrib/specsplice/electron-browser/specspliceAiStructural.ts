@@ -26,7 +26,7 @@ import { isSpecspliceProjectModelPath, resolveSpecspliceMetadataDirectory } from
 import { ISpecspliceOperationService, SpecspliceOperationService } from '../browser/specspliceOperationService.js';
 import { SpecspliceInput } from '../browser/specspliceInput.js';
 import { EditorResourceAccessor, SideBySideEditor } from '../../../common/editor.js';
-import { canonicalJson, semanticContent } from '../common/modelSerialization.js';
+import { getSemanticRevision } from '../common/semanticModelService.js';
 import { type SpecspliceAiProject, type SpecspliceAiWorkflow } from './specspliceAiTypes.js';
 
 /** Structural model review, simulation and continuous preparation; lifecycle belongs to this component. */
@@ -93,7 +93,7 @@ export class SpecspliceAiStructural extends Disposable {
 		if (root !== this.continuity.budget?.root) { this.continuity.pause(); return; }
 		let valid = this.project.editable !== false && !this.project.error && (this.project.model.version === 4 || this.project.model.version === 5) && !validateSemanticModel(this.project.model).some(item => item.severity === 'error');
 		if (valid && (this.project.model.version === 4 || this.project.model.version === 5)) { try { assertPureProject(this.project.model); } catch { valid = false; } }
-		const revision = `${root}:${valid}:${canonicalJson(semanticContent(this.project.model))}`;
+		const revision = `${root}:${valid}:${getSemanticRevision(this.project.model)}`;
 		this.continuity.update(revision, valid, async (signal, policy) => {
 			const operation = this.operations.acquire('ai');
 			if (!operation || this.host.busy) { operation?.dispose(); throw new Error(localize('specsplice.continuity.busy', "Another Project Operation Is Active. Pause and Resume Preparation to Retry.")); }
@@ -101,7 +101,7 @@ export class SpecspliceAiStructural extends Disposable {
 			this.host.busy = true; this.host.changed();
 			try {
 				signal.throwIfAborted();
-				if (!await this.trust.requestWorkspaceTrust() || !await this.project.save() || revision !== `${this.project.projectRoot?.fsPath}:true:${canonicalJson(semanticContent(this.project.model))}`) { throw new Error(localize('specsplice.continuity.changed', "The Project Changed Before Preparation.")); }
+				if (!await this.trust.requestWorkspaceTrust() || !await this.project.save() || revision !== `${this.project.projectRoot?.fsPath}:true:${getSemanticRevision(this.project.model)}`) { throw new Error(localize('specsplice.continuity.changed', "The Project Changed Before Preparation.")); }
 				signal.throwIfAborted();
 				const result = await this.host.request<{ session?: StructuralSession }>({ operation: 'structuralPrepare', root, direction: 'forward', maxInputBytes: policy.maxInputBytes }, cancellation.token);
 				return result.session;
@@ -113,7 +113,7 @@ export class SpecspliceAiStructural extends Disposable {
 		const session = this.structuralSession; if (!session || this.structuralInvalid || this.project.projectRoot?.fsPath !== (this.structuralProjectRoot ?? session.root)) { return false; }
 		const saved = session.observed.find(entry => isSpecspliceProjectModelPath(entry.file))?.value;
 		const expected = session.status === 'applied' ? session.next.model : saved && JSON.parse(saved.content);
-		return !!expected && canonicalJson(semanticContent(this.project.model)) === canonicalJson(semanticContent(expected));
+		return !!expected && getSemanticRevision(this.project.model) === getSemanticRevision(expected);
 	}
 
 	async structuralReverse(): Promise<void> { await this.preparePureProject('reverse'); }
@@ -131,12 +131,12 @@ export class SpecspliceAiStructural extends Disposable {
 			const model = this.project.modelUri;
 			if (!root || !model || !isSpecspliceProjectModelPath(model.path)) { this.host.info(localize('specsplice.pure.projectRequired', "Code Review Requires a Project Saved as .ordito/model.json. Use Save Project Copy to save this model at that location inside a project folder, then prepare the review again.")); return; }
 			if (!await this.project.save() || !await this.trust.requestWorkspaceTrust()) { return; }
-			const revision = canonicalJson(semanticContent(this.project.model));
+			const revision = getSemanticRevision(this.project.model);
 			this.preparationProblem = undefined;
 			let result: { status: string; session?: StructuralSession };
 			try { result = await this.host.request({ operation: 'structuralPrepare', root, direction, ...(paths ? { paths } : {}) }, token); }
 			catch (error) { if (!token.isCancellationRequested) { this.preparationProblem = error instanceof Error ? error.message : String(error); this.host.changed(); } throw error; }
-			if (token.isCancellationRequested || this.project.projectRoot?.fsPath !== root || revision !== canonicalJson(semanticContent(this.project.model))) { return; }
+			if (token.isCancellationRequested || this.project.projectRoot?.fsPath !== root || revision !== getSemanticRevision(this.project.model)) { return; }
 			if (!result.session) { this.structuralSession = undefined; this.host.clearImplementation(); this.structuralInvalid = false; this.host.info(localize('specsplice.pure.aligned', "Model Behavior Is Aligned · No Proposal · No AI Calls")); return; }
 			this.structuralInvalid = false; this.structuralSession = result.session; this.structuralProjectRoot = root; this.host.clearImplementation();
 			this.storage.store('ordito.structural.session', JSON.stringify({ root, id: result.session.id }), StorageScope.WORKSPACE, StorageTarget.MACHINE);
@@ -199,12 +199,12 @@ export class SpecspliceAiStructural extends Disposable {
 		await this.host.run(async token => {
 			const root = this.project.projectRoot, model = this.project.model; if (!root || (model.version !== 4 && model.version !== 5)) { return; }
 			const metadata = await resolveSpecspliceMetadataDirectory(this.files, root);
-			const version = canonicalJson(semanticContent(model)), file = URI.joinPath(metadata, 'criteria.json'); if (!await this.files.exists(file)) { this.host.info(localize('specsplice.states.simulation.author', "Author an Independent State Case Before Simulating.")); return; }
+			const version = getSemanticRevision(model), file = URI.joinPath(metadata, 'criteria.json'); if (!await this.files.exists(file)) { this.host.info(localize('specsplice.states.simulation.author', "Author an Independent State Case Before Simulating.")); return; }
 			const before = (await this.files.readFile(file)).value.toString(); if (new TextEncoder().encode(before).length > 2097152) { throw new Error(localize('specsplice.states.simulation.budget', "The Criteria File Exceeds the Local Simulation Budget.")); } const criteria: ProjectCriteria = JSON.parse(before);
 			const choice = await this.quick.pick((criteria.states ?? []).map(entry => ({ label: entry.id, entry })), { title: localize('specsplice.states.simulation.select', "Simulate Authored State Scenario") }); if (!choice) { return; }
 			const controller = new AbortController(), listener = token.onCancellationRequested(() => controller.abort()); let result: Awaited<ReturnType<typeof interpretModelStateMachine>>;
 			try { if (token.isCancellationRequested) { controller.abort(); } result = await interpretModelStateMachine(model, choice.entry.machineId, choice.entry.scenario, controller.signal); } finally { listener.dispose(); }
-			if (canonicalJson(semanticContent(this.project.model)) !== version || this.project.projectRoot?.toString() !== root.toString() || (await this.files.readFile(file)).value.toString() !== before) { throw new Error(localize('specsplice.states.simulation.stale', "The Specification Changed. Run a New Simulation.")); }
+			if (getSemanticRevision(this.project.model) !== version || this.project.projectRoot?.toString() !== root.toString() || (await this.files.readFile(file)).value.toString() !== before) { throw new Error(localize('specsplice.states.simulation.stale', "The Specification Changed. Run a New Simulation.")); }
 			const report = URI.joinPath(metadata, 'reports', generateUuid(), localize('specsplice.states.simulation.file', "State Simulation.txt"));
 			await this.files.createFolder(URI.joinPath(report, '..'));
 			await this.files.writeFile(report, VSBuffer.fromString(describeSpecspliceStateSimulation(model, choice.entry.machineId, result)));
@@ -223,18 +223,18 @@ export class SpecspliceAiStructural extends Disposable {
 		await this.host.run(async () => {
 			const root = this.project.projectRoot; if (!root) { return; } const file = URI.joinPath(await resolveSpecspliceMetadataDirectory(this.files, root), 'criteria.json');
 			const exists = await this.files.exists(file); const before = exists ? (await this.files.readFile(file)).value.toString() : undefined; const criteria: ProjectCriteria = before ? JSON.parse(before) : { version: 1, revision: '1', cases: [] };
-			const model = this.project.model, version = canonicalJson(semanticContent(this.project.model));
+			const model = this.project.model, version = getSemanticRevision(this.project.model);
 			if ((model.version === 4 || model.version === 5) && (model.foundation.interactions.some(entry => entry.execution) || model.foundation.stateMachines?.length || model.foundation.messaging?.length)) {
 				const mode = await this.quick.pick([...(model.foundation.messaging?.length ? [{ label: localize('specsplice.messaging.newCase', "Author Independent Messaging Case"), interaction: true, messaging: true }, ...(criteria.messaging?.length ? [{ label: localize('specsplice.messaging.editCase', "Edit Messaging Expectations"), interaction: true, messaging: true, editMessaging: true }] : [])] : []), ...(model.foundation.stateMachines?.length ? [{ label: localize('specsplice.criteria.newState', "Author Independent State Case"), interaction: true, states: true }] : []), ...(model.foundation.interactions.some(entry => entry.execution) ? [{ label: localize('specsplice.criteria.newInteraction', "Author Independent Interaction Case"), interaction: true }] : []), ...(model.foundation.predicates?.length || criteria.cases.length ? [{ label: localize('specsplice.criteria.predicateCases', "Predicate Test Cases"), interaction: false }] : [])], { title: localize('specsplice.pure.criteria', "Independent Business Expectations") }); if (!mode) { return; }
 				if (mode.interaction) {
 					const next = hasKey(mode, { messaging: true }) && mode.messaging ? await editSpecspliceMessagingCriteria(this.quick, model, criteria, hasKey(mode, { editMessaging: true }) && mode.editMessaging) : hasKey(mode, { states: true }) && mode.states ? await editSpecspliceStateCriteria(this.quick, model, criteria) : await editSpecspliceInteractionCriteria(this.quick, model, criteria); if (!next) { return; }
-					if (canonicalJson(semanticContent(this.project.model)) !== version || this.project.projectRoot?.toString() !== root.toString() || (await this.files.exists(file) ? (await this.files.readFile(file)).value.toString() : undefined) !== before) { throw new Error(localize('specsplice.pure.criteria.stale', "Criteria changed. Open them again.")); }
+					if (getSemanticRevision(this.project.model) !== version || this.project.projectRoot?.toString() !== root.toString() || (await this.files.exists(file) ? (await this.files.readFile(file)).value.toString() : undefined) !== before) { throw new Error(localize('specsplice.pure.criteria.stale', "Criteria changed. Open them again.")); }
 					if (exists) { await this.files.writeFile(file, VSBuffer.fromString(JSON.stringify(next, null, '\t') + '\n')); } else { await this.files.createFile(file, VSBuffer.fromString(JSON.stringify(next, null, '\t') + '\n'), { overwrite: false }); } this.invalidateCriteriaReview(); return;
 				}
 			}
 			if (model.version !== 4 && model.version !== 5) { return; }
 			const next = await editSpecsplicePredicateCriteria(this.quick, model, criteria); if (!next) { return; }
-			if (canonicalJson(semanticContent(this.project.model)) !== version || this.project.projectRoot?.toString() !== root.toString() || (await this.files.exists(file) ? (await this.files.readFile(file)).value.toString() : undefined) !== before) { throw new Error(localize('specsplice.pure.criteria.stale', "Criteria changed. Open them again.")); }
+			if (getSemanticRevision(this.project.model) !== version || this.project.projectRoot?.toString() !== root.toString() || (await this.files.exists(file) ? (await this.files.readFile(file)).value.toString() : undefined) !== before) { throw new Error(localize('specsplice.pure.criteria.stale', "Criteria changed. Open them again.")); }
 			if (exists) { await this.files.writeFile(file, VSBuffer.fromString(JSON.stringify(next, null, '\t') + '\n')); }
 			else { await this.files.createFile(file, VSBuffer.fromString(JSON.stringify(next, null, '\t') + '\n'), { overwrite: false }); }
 			this.invalidateCriteriaReview();

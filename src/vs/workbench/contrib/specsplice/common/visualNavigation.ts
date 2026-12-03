@@ -1,5 +1,34 @@
 import { type DescriptiveScenario, type ModelInteraction, type ModelView, type SemanticElement, type SemanticModel } from './modelTypes.js';
 import { describeModelInteraction } from './modelInteractions.js';
+import { isSharedSemanticSnapshot } from './semanticModelService.js';
+
+interface NavigationIndex {
+	elements?: Map<string, SemanticElement>;
+	parents?: Map<string, string>;
+	children?: Map<string, string[]>;
+	selectionIds?: Map<ModelView, string[]>;
+	viewsBySelection?: Map<string, ModelView[]>;
+	groups?: DiagramGroup[];
+}
+
+const navigationIndices = new WeakMap<SemanticModel, NavigationIndex>();
+
+/** Editable drafts may change in place. Only published snapshots retain derived navigation data. */
+function navigationIndex(model: SemanticModel): NavigationIndex {
+	if (!isSharedSemanticSnapshot(model)) { return {}; }
+	let index = navigationIndices.get(model);
+	if (!index) {
+		index = {};
+		navigationIndices.set(model, index);
+	}
+	return index;
+}
+
+/** Semantic elements indexed by stable identity for canvas, search, and navigation. */
+export function getNavigationElements(model: SemanticModel): ReadonlyMap<string, SemanticElement> {
+	const index = navigationIndex(model);
+	return index.elements ??= new Map(model.semantics.elements.map(element => [element.id, element]));
+}
 
 /** A linked behavior owns its participants and steps independently of manual diagram nodes. */
 export function getProjectedInteraction(model: SemanticModel, view: ModelView) {
@@ -16,14 +45,25 @@ export function getEditableScenario(model: SemanticModel, view: ModelView): (Mod
 }
 
 export function getViewSelectionIds(model: SemanticModel, view: ModelView): string[] {
+	const index = navigationIndex(model);
+	const saved = index.selectionIds?.get(view);
+	if (saved) { return saved.slice(); }
 	const ids = view.nodes.map(node => node.elementId);
 	const interaction = getProjectedInteraction(model, view);
 	if (interaction && (model.version === 4 || model.version === 5)) {
 		ids.push(...(interaction.description?.participantIds ?? []));
-		for (const call of model.foundation.occurrences.filter(call => interaction.occurrenceIds.includes(call.id))) { ids.push(call.from, call.to); }
+		const occurrences = new Set(interaction.occurrenceIds);
+		for (const call of model.foundation.occurrences) {
+			if (occurrences.has(call.id)) { ids.push(call.from, call.to); }
+		}
 		ids.push(...describeModelInteraction(model, interaction.id).map(row => row.id));
 	}
-	return [...new Set(ids)];
+	const unique = [...new Set(ids)];
+	if (isSharedSemanticSnapshot(model) && model.views.includes(view)) {
+		(index.selectionIds ??= new Map()).set(view, unique);
+		return unique.slice();
+	}
+	return unique;
 }
 
 export interface DiagramGroup {
@@ -32,35 +72,66 @@ export interface DiagramGroup {
 	views: ModelView[];
 }
 
+function viewsBySelection(model: SemanticModel): ReadonlyMap<string, ModelView[]> {
+	const index = navigationIndex(model);
+	if (!index.viewsBySelection) {
+		const views = new Map<string, ModelView[]>();
+		for (const view of model.views) {
+			for (const id of getViewSelectionIds(model, view)) {
+				const list = views.get(id);
+				if (list) { list.push(view); } else { views.set(id, [view]); }
+			}
+		}
+		index.viewsBySelection = views;
+	}
+	return index.viewsBySelection;
+}
+
+/** All perspectives containing a node, participant, or projected interaction step, in document order. */
+export function getElementViews(model: SemanticModel, id: string): readonly ModelView[] {
+	return viewsBySelection(model).get(id) ?? [];
+}
+
 /** Feature references include descendants and explicitly owned empty diagrams, without changing ownership. */
 export function getFeatureViews(model: SemanticModel, feature: SemanticElement): ModelView[] {
-	if ((model.version === 4 || model.version === 5)) {
-		const ids = new Set([feature.id]);
+	const index = navigationIndex(model);
+	if (!index.children) {
+		const children = new Map<string, string[]>();
+		const add = (parent: string, child: string) => {
+			const list = children.get(parent);
+			if (list) { list.push(child); } else { children.set(parent, [child]); }
+		};
+		if (model.version === 4 || model.version === 5) {
+			for (const entry of model.foundation.ownership) { add(entry.ownerId, entry.elementId); }
+		} else {
+			for (const element of model.semantics.elements) { if (element.parentId) { add(element.parentId, element.id); } }
+		}
+		index.children = children;
+	}
+	const ids = new Set([feature.id]);
+	if (model.version === 4 || model.version === 5) {
 		for (const entry of model.foundation.memberships) {
 			if (entry.featureId === feature.id) { ids.add(entry.elementId); }
 		}
-		const children = Map.groupBy(model.foundation.ownership, entry => entry.ownerId);
-		for (const id of ids) {
-			for (const entry of children.get(id) ?? []) { ids.add(entry.elementId); }
-		}
-		return model.views.filter(view => view.featureId === feature.id || getViewSelectionIds(model, view).some(id => ids.has(id)));
 	}
-	const elements = new Map(model.semantics.elements.map(element => [element.id, element]));
-	return model.views.filter(view => view.featureId === feature.id || view.nodes.some(node => {
-		let element = elements.get(node.elementId);
-		const visited = new Set<string>();
-		while (element && !visited.has(element.id)) {
-			if (element.id === feature.id) { return true; }
-			visited.add(element.id);
-			element = element.parentId ? elements.get(element.parentId) : undefined;
-		}
-		return false;
-	}));
+	const bySelection = viewsBySelection(model);
+	const related = new Set<ModelView>();
+	for (const id of ids) {
+		for (const child of index.children.get(id) ?? []) { ids.add(child); }
+		for (const view of bySelection.get(id) ?? []) { related.add(view); }
+	}
+	return model.views.filter(view => view.featureId === feature.id || related.has(view));
 }
 
 /** Infer navigation from semantic identity, keeping shared or unowned views at system level. */
 export function getDiagramGroups(model: SemanticModel): DiagramGroup[] {
-	const elements = new Map(model.semantics.elements.map(element => [element.id, element]));
+	const index = navigationIndex(model);
+	if (index.groups) { return index.groups.map(group => ({ ...group, views: group.views.slice() })); }
+	const elements = getNavigationElements(model);
+	const parents = new Map<string, string>();
+	if (model.version === 4 || model.version === 5) {
+		for (const entry of model.foundation.ownership) { if (!parents.has(entry.elementId)) { parents.set(entry.elementId, entry.ownerId); } }
+	}
 	const system: DiagramGroup = { name: model.name, views: [] };
 	const features = new Map<string, DiagramGroup>(model.semantics.elements.filter(element => element.kind === 'feature')
 		.map(element => [element.id, { featureId: element.id, name: element.name, views: [] }]));
@@ -79,14 +150,19 @@ export function getDiagramGroups(model: SemanticModel): DiagramGroup[] {
 					owners.add(element.id);
 					break;
 				}
-				const parentId = (model.version === 4 || model.version === 5) ? model.foundation.ownership.find(entry => entry.elementId === element!.id)?.ownerId : element.parentId;
-		element = parentId ? elements.get(parentId) : undefined;
+				const parentId = (model.version === 4 || model.version === 5) ? parents.get(element.id) : element.parentId;
+				element = parentId ? elements.get(parentId) : undefined;
 			}
 		}
 		const owner = owners.size === 1 ? features.get([...owners][0]) : undefined;
 		(owner ?? system).views.push(view);
 	}
-	return [system, ...features.values()];
+	const groups = [system, ...features.values()];
+	if (isSharedSemanticSnapshot(model)) {
+		index.groups = groups;
+		return groups.map(group => ({ ...group, views: group.views.slice() }));
+	}
+	return groups;
 }
 
 export interface DiagramContext {
@@ -112,8 +188,9 @@ export type SemanticLocation = { section: 'home' } | { section: 'map' } | { sect
 
 /** Semantic ancestry is independent of file names and diagram placement. */
 export function getElementPath(model: SemanticModel, id: string): SemanticElement[] {
-	const elements = new Map(model.semantics.elements.map(element => [element.id, element]));
-	const parents = new Map((model.version === 4 || model.version === 5) ? model.foundation.ownership.map(entry => [entry.elementId, entry.ownerId]) : []);
+	const elements = getNavigationElements(model);
+	const index = navigationIndex(model);
+	const parents = index.parents ??= new Map((model.version === 4 || model.version === 5) ? model.foundation.ownership.map(entry => [entry.elementId, entry.ownerId]) : []);
 	const result: SemanticElement[] = [];
 	const visited = new Set<string>();
 	let element = elements.get(id);
@@ -128,15 +205,15 @@ export function getElementPath(model: SemanticModel, id: string): SemanticElemen
 
 /** Keep the current perspective where possible; unplaced elements have a real detail destination. */
 export function resolveElementLocation(model: SemanticModel, elementId: string, preferredViewId?: string): SemanticLocation | undefined {
-	if (!model.semantics.elements.some(element => element.id === elementId)) { return undefined; }
-	const views = model.views.filter(view => getViewSelectionIds(model, view).includes(elementId));
+	if (!getNavigationElements(model).has(elementId)) { return undefined; }
+	const views = getElementViews(model, elementId);
 	const view = views.find(view => view.id === preferredViewId) ?? views[0];
 	return view ? { section: 'diagram', viewId: view.id, elementId } : { section: 'element', elementId };
 }
 
 function normalizeLocation(model: SemanticModel, location: SemanticLocation): SemanticLocation | undefined {
 	if (location.section === 'home' || location.section === 'map') { return location; }
-	if (location.section === 'element' || location.section === 'impact') { return model.semantics.elements.some(element => element.id === location.elementId) ? location : undefined; }
+	if (location.section === 'element' || location.section === 'impact') { return getNavigationElements(model).has(location.elementId) ? location : undefined; }
 	const view = model.views.find(view => view.id === location.viewId);
 	if (!view) { return undefined; }
 	const ids = getViewSelectionIds(model, view);

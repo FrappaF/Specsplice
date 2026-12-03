@@ -44,6 +44,9 @@ export class SpecspliceView extends ViewPane {
 	private readonly collapsed = new Map<string, Set<string>>();
 	private readonly groups = new Map<string, HTMLDetailsElement>();
 	private groupContext = '';
+	private readonly diagramButtons = new Map<string, HTMLButtonElement[]>();
+	private currentDiagramId?: string;
+	private mapButton?: HTMLButtonElement;
 	private renderedState = '';
 
 	constructor(
@@ -136,11 +139,10 @@ export class SpecspliceView extends ViewPane {
 	}
 
 	private diagramButton(parent: HTMLElement, view: ModelView, id = `view:${view.id}`): void {
-		const button = this.controls.button(parent, view.name, () => {
-			this.project.showDiagram(view.id);
-			return this.commandService.executeCommand('specsplice.showDiagram');
-		}, id);
-		button.setAttribute('aria-current', String(this.project.section === 'diagram' && view.id === this.project.activeView?.id));
+		const button = this.controls.button(parent, view.name, () => this.commandService.executeCommand('specsplice.showDiagram', view.id), id);
+		const buttons = this.diagramButtons.get(view.id);
+		if (buttons) { buttons.push(button); } else { this.diagramButtons.set(view.id, [button]); }
+		button.setAttribute('aria-current', String(view.id === this.currentDiagramId));
 		button.classList.add('specsplice-diagram-entry');
 		prependSpecspliceIcon(button, diagramIcon(view.kind));
 	}
@@ -149,15 +151,25 @@ export class SpecspliceView extends ViewPane {
 	private renderNavigation(force = false): void {
 		const body = this.navigationBody;
 		if (!body) { return; }
-		// Selection changes update the editor, not the sidebar's semantic groups.
-		// Dirty notifications can precede parsing at the same document version.
-		const state = JSON.stringify([this.project.modelUri?.toString(), this.project.model.id, this.project.documentVersion, this.project.modelRevision, this.project.section, this.project.activeView?.id, this.project.loading, this.project.error, this.project.editable, this.project.hasDiagramErrors, this.ai.busy, this.ai.available, this.code.busy, this.code.available, this.code.context?.sourceRoot]);
-		if (!force && this.renderedState === state) { return; }
+		const model = this.project.model;
+		const state = JSON.stringify([this.project.modelUri?.toString(), model.id, this.project.modelRevision, this.project.loading, this.project.error, this.project.editable, this.project.hasDiagramErrors, this.ai.busy, this.code.busy]);
+		const current = this.project.section === 'diagram' ? this.project.activeView?.id : undefined;
+		if (!force && this.renderedState === state) {
+			if (current !== this.currentDiagramId) {
+				for (const button of this.diagramButtons.get(this.currentDiagramId ?? '') ?? []) { button.setAttribute('aria-current', 'false'); }
+				for (const button of this.diagramButtons.get(current ?? '') ?? []) { button.setAttribute('aria-current', 'true'); }
+				this.currentDiagramId = current;
+			}
+			const mapCurrent = String(this.project.section === 'map');
+			if (this.mapButton && this.mapButton.getAttribute('aria-current') !== mapCurrent) { this.mapButton.setAttribute('aria-current', mapCurrent); }
+			return;
+		}
 		this.renderedState = state;
+		this.currentDiagramId = current;
+		this.diagramButtons.clear();
 		this.captureGroups();
 		this.groups.clear();
 		this.groupListeners.clear();
-		const model = this.project.model;
 		this.groupContext = JSON.stringify([this.project.modelUri?.toString() ?? 'demo', model.id]);
 		if (!this.collapsed.has(this.groupContext)) { this.collapsed.set(this.groupContext, new Set()); }
 		body.setAttribute('aria-description', getSpecspliceAccessibilityHint(this.configurationService, this.keybindingService));
@@ -167,6 +179,7 @@ export class SpecspliceView extends ViewPane {
 			const toolbar = dom.append(body, dom.$('div.specsplice-outline-tools.specsplice-sidebar-navigation'));
 			prependSpecspliceIcon(this.controls.button(toolbar, localize('specsplice.home', "Home"), () => this.commandService.executeCommand('specsplice.showHome').catch(error => this.notifications.error(specspliceErrorNotification(error, 'edit', this.project.model)))), Codicon.home);
 			const map = this.controls.button(toolbar, localize('specsplice.systemMap', "System Map"), () => this.commandService.executeCommand('specsplice.showSystemMap').catch(error => this.notifications.error(specspliceErrorNotification(error, 'edit', this.project.model))));
+			this.mapButton = map;
 			map.disabled = this.project.loading || !!this.project.error; map.setAttribute('aria-current', String(this.project.section === 'map')); prependSpecspliceIcon(map, Codicon.typeHierarchy);
 			const search = this.controls.button(toolbar, localize('specsplice.search.button', "Search System"), () => this.commandService.executeCommand('specsplice.search').catch(error => this.notifications.error(specspliceErrorNotification(error, 'edit', this.project.model))));
 			search.disabled = this.project.loading || !!this.project.error; prependSpecspliceIcon(search, Codicon.search);

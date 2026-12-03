@@ -90,6 +90,26 @@ suite('Specsplice sidebar project shortcuts', () => {
 		assert.deepStrictEqual(f.commands, ['specsplice.deleteFeature']);
 	});
 
+	test('diagram switches update every current marker and retain the sidebar buttons and keyboard focus', () => {
+		const f = fixture();
+		f.project.model.semantics.elements.push({ id: 'a', name: 'A', kind: 'feature' }, { id: 'b', name: 'B', kind: 'feature' });
+		const source = { id: 'source', kind: 'structure' as const, name: 'Source', nodes: [{ elementId: 'b', x: 0, y: 0 }], featureId: 'a', relationIds: [] };
+		const target = { id: 'target', kind: 'structure' as const, name: 'Target', nodes: [], featureId: 'b', relationIds: [] };
+		f.project.model.views.push(source, target);
+		Object.assign(f.project, { modelRevision: 1, activeView: source, section: 'diagram' }); f.changed.fire();
+		const buttons = [...root.querySelectorAll<HTMLButtonElement>('.specsplice-diagram-entry')];
+		const current = () => buttons.filter(button => button.getAttribute('aria-current') === 'true').map(button => button.textContent);
+		assert.deepStrictEqual(current(), ['Source', 'Source']);
+		const focused = buttons[0]; focused.focus();
+		Object.assign(f.project, { activeView: target }); f.changed.fire();
+		assert.deepStrictEqual(current(), ['Target']);
+		assert.strictEqual(document.activeElement, focused);
+		assert.ok(buttons.every(button => button.isConnected));
+		Object.assign(f.project, { section: 'map' }); f.changed.fire();
+		assert.deepStrictEqual(current(), []);
+		assert.strictEqual(root.querySelector('.specsplice-sidebar-navigation [aria-current="true"]')?.textContent, 'System Map');
+	});
+
 	test('source inventories and readonly projects do not offer manual creation', () => {
 		const f = fixture(); f.project.model.id = 'code:inventory'; f.changed.fire();
 		assert.deepStrictEqual([f.buttons().length, root.textContent?.includes('Source inventory ready')], [0, true]);

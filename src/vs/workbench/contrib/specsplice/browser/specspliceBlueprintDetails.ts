@@ -1,15 +1,14 @@
-import { specificationRows } from './specspliceSpecificationContent.js';
+import { getSpecificationReadiness, specificationRows } from './specspliceSpecificationContent.js';
 import * as dom from '../../../../base/browser/dom.js';
 import { describeModelPredicate, validateModelPredicate } from '../common/modelExpressions.js';
 import { localize } from '../../../../nls.js';
 import { getC4DrillDown, getContractImpact, getContractProjection } from '../common/modelBlueprint.js';
-import { getGenerationScope } from '../common/modelReadiness.js';
 import { type SemanticModelV4 } from '../common/modelTypes.js';
 import { blueprintFieldLabel, blueprintPlatformLabels } from './specspliceBlueprintContent.js';
 import { SpecspliceControls } from './specspliceControls.js';
 
 /** Quiet secondary disclosures preserve all contract and ADR metadata, including on dense diagrams. */
-export function renderBlueprintDetails(parent: HTMLElement, model: SemanticModelV4, elementId: string, controls: SpecspliceControls, show: (viewId: string, elementId: string) => void, inspect: (id: string) => void): void {
+export function renderBlueprintDetails(parent: HTMLElement, model: SemanticModelV4, elementId: string, controls: SpecspliceControls, show: (viewId: string, elementId: string) => void, inspect: (id: string) => void, readiness = getSpecificationReadiness(model, elementId)): void {
 	const statuses = { proposed: localize('specsplice.blueprint.proposed', "Proposed"), accepted: localize('specsplice.blueprint.accepted', "Accepted"), rejected: localize('specsplice.blueprint.rejected', "Rejected"), deprecated: localize('specsplice.blueprint.deprecated', "Deprecated"), superseded: localize('specsplice.blueprint.superseded', "Superseded") };
 	const text = (container: HTMLElement, value: string) => { dom.append(container, dom.$('p')).textContent = value; };
 	for (const view of getC4DrillDown(model, elementId)) { controls.button(parent, localize('specsplice.blueprint.drill', "Open {0}", view.name), () => show(view.id, elementId), `drill:${view.id}`); }
@@ -25,7 +24,7 @@ export function renderBlueprintDetails(parent: HTMLElement, model: SemanticModel
 		controls.button(parent, localize('specsplice.blueprint.sharedModuleText', "Module: {0}", model.semantics.elements.find(element => element.id === module.elementId)?.name ?? ''), () => inspect(module.elementId), `module:${module.id}`);
 	}
 	for (const predicate of model.foundation.predicates?.filter(predicate => model.foundation.blueprint?.operations.some(operation => operation.id === predicate.operationId && operation.ownerId === elementId)) ?? []) { text(parent, localize('specsplice.predicate.read', "Pure Predicate: {0}", validateModelPredicate(model, predicate).length ? localize('specsplice.predicate.incomplete', "Incomplete Expression") : describeModelPredicate(model, predicate))); }
-	for (const row of specificationRows(model, elementId, { includeOwner: !owner })) { text(parent, row); }
+	for (const row of specificationRows(model, elementId, { includeOwner: !owner, readiness })) { text(parent, row); }
 	const projection = getContractProjection(model, elementId);
 
 	for (const port of projection.ports) {
@@ -39,7 +38,7 @@ export function renderBlueprintDetails(parent: HTMLElement, model: SemanticModel
 		for (const operation of projection.operations) { renderBlueprintOperation(contracts, model, operation, controls, inspect); }
 		for (const type of projection.types) { const detail = controls.details(contracts, type.name, `type:${type.id}`); for (const field of type.fields) { text(detail, blueprintFieldLabel(model, field)); } if (type.values) { text(detail, type.values.join(', ')); } if (type.primitive) { text(detail, type.primitive); } for (const constraint of type.constraints ?? []) { text(detail, localize('specsplice.blueprint.typeConstraintText', "Constraint: {0} · {1}", constraint.kind, String(constraint.value))); } }
 	}
-	const scope = getGenerationScope(model, elementId);
+	const scope = new Set(readiness.scopeIds);
 	const decisions = model.foundation.decisions.filter(decision => decision.scopeIds.some(id => scope.has(id)));
 	if (decisions.length) {
 		const panel = controls.details(parent, localize('specsplice.blueprint.decisionPanel', "Project Architecture Decisions"), `decisions:${elementId}`);

@@ -265,7 +265,7 @@ suite('Specsplice imported diagram review', () => {
 			f.review.tasks = f.review.plan.items.map(item => ({ id: item.id, intent: item.intent, status: 'ready', gaps: [] }));
 		}
 		f.review.semanticRevision = canonicalJson(semanticContent(model));
-		const project = Object.assign(new (mock<SpecspliceProjectService>())(), { model, modelUri: URI.parse(f.review.modelUri), section: 'home', selectedId: '', diagnostics: [], onDidChange: Event.None, restore: async () => {} });
+		const project = Object.assign(new (mock<SpecspliceProjectService>())(), { model, modelDiagnostics: [], modelUri: URI.parse(f.review.modelUri), section: 'home', selectedId: '', diagnostics: [], onDidChange: Event.None, restore: async () => {} });
 		const exploration: CodeDiagramExploration = { ...(projectWorkflow ? { workflow: 'project' as const, batch: { blockers: [] } } : {}), sessionId: 'session', model: 'test', proposals: [f.review.proposal], plan: f.review.plan, tasks: f.review.tasks ?? [], usage: { toolCalls: 1, readBytes: 100, modelTurns: [], turnsObservable: false, inputTokens: null, outputTokens: null }, budget: { maxToolCalls: 80, maxReadBytes: 1048576, maxDurationMs: 1800000, maxModelTurns: 8 } };
 		let timeoutSettingsOpened = 0;
 		let budgetSettingsOpened = 0;

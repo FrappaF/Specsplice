@@ -10,7 +10,7 @@ const { checkoutModel } = await import('../../src/vs/workbench/contrib/specsplic
 const { semanticModelSchema } = await import('../../src/vs/workbench/contrib/specsplice/common/modelSchema.ts');
 const { validateSemanticModel, readSemanticModel, InvalidSemanticModelError } = await import('../../src/vs/workbench/contrib/specsplice/common/modelValidation.ts');
 const { migrateSemanticModel } = await import('../../src/vs/workbench/contrib/specsplice/common/modelLegacyMigration.ts');
-const { SemanticModelService } = await import('../../src/vs/workbench/contrib/specsplice/common/semanticModelService.ts');
+const { SemanticModelService, isSharedSemanticSnapshot, getSemanticRevision } = await import('../../src/vs/workbench/contrib/specsplice/common/semanticModelService.ts');
 const { migrateSemanticModelToV4, migrateSemanticModelToV5 } = await import('../../src/vs/workbench/contrib/specsplice/common/modelMigration.ts');
 
 const readJson = async path => JSON.parse(await readFile(new URL(path, import.meta.url), 'utf8'));
@@ -52,6 +52,20 @@ test('rename, containment move, layout move and serialization preserve identity 
 	});
 });
 
+test('review revisions ignore layout and follow semantic edits to shared snapshots and mutable drafts', () => {
+	const service = new SemanticModelService(checkoutModel);
+	const revision = getSemanticRevision(service.getSharedSnapshot());
+	service.setPosition('purchase-structure', 'checkout-controller', -24, 500);
+	assert.equal(getSemanticRevision(service.getSharedSnapshot()), revision);
+	const draft = service.getSnapshot();
+	assert.equal(getSemanticRevision(draft), revision);
+	draft.semantics.elements[0].name = 'New subject';
+	const updated = getSemanticRevision(draft);
+	assert.notEqual(updated, revision);
+	service.replace(draft);
+	assert.equal(getSemanticRevision(service.getSharedSnapshot()), updated);
+});
+
 test('invalid edits are atomic, detached snapshots cannot mutate service state', () => {
 	const service = new SemanticModelService(checkoutModel);
 	assert.throws(() => service.moveElement('purchase', 'checkout-controller'), InvalidSemanticModelError);
@@ -62,6 +76,26 @@ test('invalid edits are atomic, detached snapshots cannot mutate service state',
 	const element = service.getElement('customer');
 	element.name = 'mutated';
 	assert.deepEqual(service.getSnapshot(), checkoutModel);
+});
+
+test('workbench snapshots stay immutable and share diagnostics until a replacement succeeds', () => {
+	const draft = migrateSemanticModelToV5(checkoutModel);
+	const service = new SemanticModelService(draft);
+	const first = service.getSharedSnapshot(), firstDiagnostics = service.diagnostics;
+	assert.equal(service.getSharedSnapshot(), first);
+	assert.equal(isSharedSemanticSnapshot(first), true);
+	assert.equal(isSharedSemanticSnapshot(Object.freeze(structuredClone(first))), false);
+	assert.throws(() => { first.views[0].nodes[0].x++; }, TypeError);
+	assert.throws(() => firstDiagnostics.push({}), TypeError);
+	draft.views[0].nodes[0].elementId = 'missing';
+	service.replace(draft);
+	assert.notEqual(service.getSharedSnapshot(), first);
+	assert.deepEqual(service.diagnostics, validateSemanticModel(draft));
+	const replacement = service.getSharedSnapshot(), diagnostics = service.diagnostics;
+	assert.throws(() => service.replace({ ...draft, views: 1 }), InvalidSemanticModelError);
+	assert.equal(service.getSharedSnapshot(), replacement);
+	assert.equal(service.diagnostics, diagnostics);
+	assert.notEqual(first.views[0].nodes[0].elementId, 'missing');
 });
 
 test('model revisions advance only after a snapshot is successfully replaced', () => {

@@ -5,7 +5,7 @@ const { getMandatoryC4Coverage } = await import('../../../src/vs/workbench/contr
 const { blueprintFixture } = await import('../../../src/vs/workbench/contrib/specsplice/test/common/blueprintFixture.ts');
 const { canonicalJson } = await import('../../../src/vs/workbench/contrib/specsplice/common/modelSerialization.ts');
 const { contentHash } = await import('../../runtime/sourceChanges.ts');
-const { diagramFeatureCatalog, diagramFeatureStage, scheduleMandatoryC4Diagrams, stageDiagramProject, validateDiagramPlan } = await import('../diagramProject.ts');
+const { diagramFeatureCatalog, diagramFeatureStage, scheduleMandatoryC4Diagrams, createDiagramProjectStager, stageDiagramProject, validateDiagramPlan } = await import('../diagramProject.ts');
 
 function fixture() {
 	const model = structuredClone(blueprintFixture);
@@ -377,4 +377,25 @@ test('legacy project scheduling does not require feature metadata and cancelled 
 	legacy.tasks[1].status = 'cancelled';
 	assert.equal(scheduleMandatoryC4Diagrams(model, legacy), true);
 	assert.equal(legacy.plan.items.at(-1)!.requiredC4SubjectId, 'container.store');
+});
+
+test('one request can reuse staged drafts while exclusions, repairs and earlier checkpoints replay the correct prefix', () => {
+	const { model } = fixture();
+	const stage = createDiagramProjectStager(model);
+	const draft = (id: string) => ({
+		version: 2 as const, id, fingerprint: id, baseSemanticRevision: '', aliases: {}, readSet: [], readEvidenceIds: [], queryIds: [], diagnostics: [], status: 'ready' as const,
+		patch: [{ collection: 'elements' as const, id, before: null, value: { id, kind: 'component' as const, name: id } }]
+	});
+	const first = draft('first'), second = draft('second'), replacement = draft('replacement');
+	const blocked = { ...draft('blocked'), status: 'invalid' as const };
+	const full = stage([first, blocked, second]);
+	assert.deepEqual(full.blockedProposalIds, ['blocked']);
+	assert.strictEqual(stage([first, blocked, second]), full);
+	assert.deepEqual(stage([first, blocked, second], 'second'), stageDiagramProject(model, [first, blocked]));
+	assert.deepEqual(stage([first, blocked, second]), full);
+	Object.assign(first, { excludedByPlan: 'task' });
+	assert.deepEqual(stage([first, blocked, second]), stageDiagramProject(model, [blocked, second]));
+	Object.assign(blocked, { supersededBy: replacement.id });
+	assert.deepEqual(stage([first, blocked, second, replacement]), stageDiagramProject(model, [replacement, second]));
+	assert.deepEqual(stage([]), { model, blockers: [], blockedProposalIds: [] });
 });

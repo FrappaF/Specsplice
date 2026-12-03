@@ -6,7 +6,7 @@ import { getAvailableDiagramRelations, includeElement, excludeFromView, isDiagra
 import { addScenarioParticipants, removeScenarioParticipant } from './visualEditScenario.js';
 
 /** Views edits share the caller's transaction and validation boundary. */
-export function applyViewsVisualEdit(context: VisualEditContext, edit: VisualEditOf<'c4View' | 'diagram' | 'include' | 'includeRelation' | 'exclude' | 'position' | 'layout' | 'deleteDiagram'>): SemanticModel | undefined {
+export function applyViewsVisualEdit(context: VisualEditContext, edit: VisualEditOf<'c4View' | 'diagram' | 'include' | 'includeRelation' | 'exclude' | 'position' | 'positions' | 'layout' | 'deleteDiagram'>): SemanticModel | undefined {
 	const { candidate, view } = context;
 	switch (edit.kind) {
 		case 'c4View': candidate.views = candidate.views.some(view => view.id === edit.view.id) ? candidate.views.map(view => view.id === edit.view.id ? structuredClone(edit.view) : view) : [...candidate.views, structuredClone(edit.view)]; break;
@@ -35,11 +35,27 @@ export function applyViewsVisualEdit(context: VisualEditContext, edit: VisualEdi
 			if (edit.target !== 'element' || !removeScenarioParticipant(candidate, diagram, edit.id)) { excludeFromView(candidate, diagram, edit.id, edit.target); }
 			break;
 		}
-		case 'position': {
-			const node = view(edit.viewId).nodes.find(node => node.elementId === edit.id);
-			if (!node) { throw new Error(`Unknown node: ${edit.id}`); }
-			node.x = edit.x;
-			node.y = edit.y;
+		case 'position':
+		case 'positions': {
+			const diagram = view(edit.viewId);
+			const nodes = new Map<string, typeof diagram.nodes[number]>();
+			for (const node of diagram.nodes) {
+				if (!nodes.has(node.elementId)) { nodes.set(node.elementId, node); }
+			}
+			const manualIds = candidate.version === 5 ? diagram.spec?.manualIds : undefined;
+			const manual = new Set(manualIds);
+			const positions = edit.kind === 'position' ? [{ elementId: edit.id, x: edit.x, y: edit.y }] : edit.nodes;
+			for (const { elementId, x, y } of positions) {
+				const node = nodes.get(elementId);
+				if (!node) { throw new Error(`Unknown node: ${elementId}`); }
+				if (node.x === x && node.y === y) { continue; }
+				node.x = x;
+				node.y = y;
+				if (manualIds && !manual.has(elementId)) {
+					manualIds.push(elementId);
+					manual.add(elementId);
+				}
+			}
 			break;
 		}
 		case 'layout':

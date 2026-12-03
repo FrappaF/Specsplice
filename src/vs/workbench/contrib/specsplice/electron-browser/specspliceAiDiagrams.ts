@@ -35,7 +35,8 @@ import { SpecspliceInput } from '../browser/specspliceInput.js';
 import { viewLabels } from '../browser/specspliceLabels.js';
 import { ThrottledDelayer } from '../../../../base/common/async.js';
 import { equals } from '../../../../base/common/objects.js';
-import { canonicalJson, semanticContent } from '../common/modelSerialization.js';
+import { canonicalJson } from '../common/modelSerialization.js';
+import { getSemanticRevision } from '../common/semanticModelService.js';
 import { CodeDiagramProgress, CodeDiagramExploration, maxDiagramCheckpointTimeoutMinutes, type CodeAiProgress, type CodeDiagramCheckpointResult } from '../common/codeBridge.js';
 import { getDiagramExplorationPhase } from '../common/diagramExplorationState.js';
 import { diagramCheckpointTimeoutSetting, diagramExplorationBudgetSetting, getDiagramCheckpointTimeoutMinutes, isDiagramCheckpointTimeoutMinutes } from '../common/diagramExplorationSettings.js';
@@ -618,7 +619,7 @@ export class SpecspliceAiDiagrams extends Disposable {
 			let proposal = projectReview ? undefined : id ? this._diagramExploration?.proposals.find(entry => entry.id === id) : (await this.quick.pick(this._diagramExploration?.proposals.filter(entry => entry.status !== 'applied').map(entry => ({ label: entry.views.map(view => view.name).join(', ') || entry.id, description: entry.status, proposal: entry })) ?? [], { title: localize('specsplice.explore.review', "Review Diagram Draft") }))?.proposal;
 			if ((!projectReview && (!proposal || proposal.status === 'applied')) || !await this.project.save() || !this.exploration) { return; }
 			const modelUri = this.project.modelUri?.toString() ?? '';
-			const semanticRevision = canonicalJson(semanticContent(this.project.model));
+			const semanticRevision = getSemanticRevision(this.project.model);
 			const root = this.code.context!.sourceRoot;
 			const sessionId = this.exploration.id;
 			const preview = await this.explorationRequest(projectReview ? { action: 'review', sessionId } : { action: 'tool', sessionId, tool: 'specsplice_view_preview', arguments: { proposalId: proposal!.id } }, token, false);
@@ -626,7 +627,7 @@ export class SpecspliceAiDiagrams extends Disposable {
 			if (!proposal || projectReview && !preview.data.reviewId) { throw new Error(localize('specsplice.explore.reviewMissing', "The Project Review Could Not Be Prepared. Continue Generation and Retry.")); }
 			const contents = preview.data.reviewFile ? (await this.files.readFile(URI.file(preview.data.reviewFile))).value.toString() : JSON.stringify(preview.data, null, '\t');
 			const report: { changes?: SpecspliceDiagramReview['changes']; diff?: { items: SpecspliceDiagramReview['changes'] }; sourceAnchors?: SpecspliceDiagramReview['sources']; auditReport?: SpecspliceDiagramReview['auditReport'] } = JSON.parse(contents);
-			if (token.isCancellationRequested || this.code.context?.sourceRoot !== root || this.project.modelUri?.toString() !== modelUri || canonicalJson(semanticContent(this.project.model)) !== semanticRevision) { return; }
+			if (token.isCancellationRequested || this.code.context?.sourceRoot !== root || this.project.modelUri?.toString() !== modelUri || getSemanticRevision(this.project.model) !== semanticRevision) { return; }
 			this._diagramReview = { id: proposal.id, sessionId, root, modelUri, semanticRevision, proposal: structuredClone(proposal), changes: report.changes ?? report.diff?.items ?? [], sources: report.sourceAnchors ?? [], images: preview.data.images ?? [], contents, ...(projectReview ? { projectReviewId: preview.data.reviewId, plan: preview.data.plan, tasks: preview.data.tasks, featureCatalog: preview.data.featureCatalog, featurePlans: preview.data.featurePlans, auditReport: report.auditReport } : {}), ...(preview.diagnostics.length ? { problem: preview.diagnostics.map(entry => entry.code).join(' · ') } : {}) };
 			await this.editors.openEditor({ resource: SpecspliceInput.RESOURCE, options: { pinned: true, revealIfOpened: true } });
 			this.host.changed();
@@ -650,7 +651,7 @@ export class SpecspliceAiDiagrams extends Disposable {
 		const review = this._diagramReview;
 		if (!review || review.proposal.status !== 'ready' || review.problem || this.host.busy || this.operations.busy) { return; }
 		await this.host.run(async token => {
-			const current = () => this._diagramReview === review && this.exploration?.id === review.sessionId && this.code.context?.sourceRoot === review.root && this.project.modelUri?.toString() === review.modelUri && canonicalJson(semanticContent(this.project.model)) === review.semanticRevision;
+			const current = () => this._diagramReview === review && this.exploration?.id === review.sessionId && this.code.context?.sourceRoot === review.root && this.project.modelUri?.toString() === review.modelUri && getSemanticRevision(this.project.model) === review.semanticRevision;
 			try {
 				if (!await this.project.save()) { throw new Error(this.project.saveError ?? localize('specsplice.explore.saveRequired', "Save the Project Before Applying This Draft.")); }
 				if (!current()) { throw new Error(localize('specsplice.explore.reviewChanged', "The Project Changed. Review This Draft Again Before Applying It.")); }

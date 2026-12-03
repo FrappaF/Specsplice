@@ -173,17 +173,38 @@ export function projectDrafts(proposals: DiagramProposal[]): DiagramProposal[] {
 	}).filter(proposal => proposal.status !== 'applied' && !proposal.excludedByPlan && !proposal.discardedReason);
 }
 
-/** Rebuild the unpublished model while keeping invalid/dependent drafts available for repair. */
+/** Replay unpublished drafts against one snapshot. A tool request often needs the same
+ * staged model before and after a lookup or task update. Keep only the last replay and
+ * reuse it while its ordered proposals are still the prefix of the requested drafts.
+ * Proposal patches and read sets are immutable after creation; replacements have a new identity.
+ */
+export function createDiagramProjectStager(base: SemanticModelV4) {
+	const initial = { model: base, blockers: [] as string[], blockedProposalIds: [] as string[] };
+	let previous: { proposal: DiagramProposal; status: DiagramProposal['status'] }[] = [];
+	let staged = initial;
+	return (proposals: DiagramProposal[], beforeId?: string) => {
+		const drafts = projectDrafts(proposals);
+		const end = beforeId ? drafts.findIndex(proposal => proposal.id === beforeId) : -1;
+		const count = end < 0 ? drafts.length : end;
+		const reuse = previous.length <= count && previous.every(({ proposal, status }, index) => proposal === drafts[index] && proposal.status === status);
+		if (reuse && previous.length === count) { return staged; }
+		const start = reuse ? staged : initial;
+		let model = start.model;
+		const blockers = [...start.blockers], blockedProposalIds = [...start.blockedProposalIds];
+		for (let index = reuse ? previous.length : 0; index < count; index++) {
+			const proposal = drafts[index];
+			try { model = applyDiagramProposal(model, proposal); }
+			catch (error) { blockers.push(`${proposal.id}: ${error instanceof Error ? error.message : String(error)}`); blockedProposalIds.push(proposal.id); }
+		}
+		previous = drafts.slice(0, count).map(proposal => ({ proposal, status: proposal.status }));
+		staged = { model, blockers, blockedProposalIds };
+		return staged;
+	};
+}
+
+/** Rebuild the unpublished model once, for example when reading lock-free progress. */
 export function stageDiagramProject(base: SemanticModelV4, proposals: DiagramProposal[], beforeId?: string) {
-	let model = base;
-	const blockers: string[] = [];
-	const blockedProposalIds: string[] = [];
-	for (const proposal of projectDrafts(proposals)) {
-		if (proposal.id === beforeId) { break; }
-		try { model = applyDiagramProposal(model, proposal); }
-		catch (error) { blockers.push(`${proposal.id}: ${error instanceof Error ? error.message : String(error)}`); blockedProposalIds.push(proposal.id); }
-	}
-	return { model, blockers, blockedProposalIds };
+	return createDiagramProjectStager(base)(proposals, beforeId);
 }
 
 /** Plans are bounded dependency graphs, ordered from context toward detail. */

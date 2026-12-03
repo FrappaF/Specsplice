@@ -1,9 +1,8 @@
-import { specificationRows } from './specspliceSpecificationContent.js';
+import { getSpecificationReadiness, specificationRows } from './specspliceSpecificationContent.js';
 import { resolveModelPlatform } from '../common/modelProfiles.js';
 import { describeModelPredicate, validateModelPredicate } from '../common/modelExpressions.js';
 import { localize } from '../../../../nls.js';
 import { getContractProjection } from '../common/modelBlueprint.js';
-import { getGenerationScope } from '../common/modelReadiness.js';
 import { type ModelField, type SemanticModelV4 } from '../common/modelTypes.js';
 
 /** Presence and nullability are separate in both visual and accessible contract projections. */
@@ -13,7 +12,8 @@ export function blueprintFieldLabel(model: SemanticModelV4, field: ModelField): 
 
 /** Read Diagram keeps required blueprint metadata available without relying on canvas density. */
 export function describeBlueprint(model: SemanticModelV4, elementId: string): string[] {
-	const lines: string[] = specificationRows(model, elementId); const projection = getContractProjection(model, elementId);
+	const readiness = getSpecificationReadiness(model, elementId);
+	const lines: string[] = specificationRows(model, elementId, { readiness }); const projection = getContractProjection(model, elementId);
 	lines.push(...blueprintPlatformLabels(model, elementId));
 	for (const contract of projection.contracts) { lines.push(localize('specsplice.blueprint.contractRevision', "Contract Version: {0}", contract.version), ...contract.invariants.map(value => localize('specsplice.blueprint.invariantText', "Invariant (descriptive): {0}", value))); }
 	for (const operation of projection.operations) {
@@ -26,7 +26,7 @@ export function describeBlueprint(model: SemanticModelV4, elementId: string): st
 		for (const criterion of operation.acceptanceCriteria) { lines.push(localize('specsplice.blueprint.criterionText', "Given {0}; when {1}; then {2}", criterion.given, criterion.when, criterion.then)); }
 	}
 	for (const type of projection.types) { lines.push(type.name, ...type.fields.map(field => blueprintFieldLabel(model, field)), ...(type.values ?? [])); }
-	const scope = getGenerationScope(model, elementId);
+	const scope = new Set(readiness.scopeIds);
 	for (const decision of model.foundation.decisions.filter(decision => decision.scopeIds.some(id => scope.has(id)))) {
 		lines.push(localize('specsplice.blueprint.decisionStatusReading', "Decision Status: {0} · Scope: {1}", decision.status, decision.scopeIds.map(id => model.semantics.elements.find(element => element.id === id)?.name ?? '').join(', ')));
 		if (decision.record) {

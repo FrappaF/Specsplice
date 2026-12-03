@@ -185,11 +185,12 @@ registerAction2(class extends Action2 {
 		super({ id: 'specsplice.showDiagram', title: localize2('specsplice.return', "Specsplice: Return to Model"), f1: true,
 			keybinding: { primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyD, weight: KeybindingWeight.WorkbenchContrib } });
 	}
-	async run(accessor: ServicesAccessor): Promise<void> {
+	async run(accessor: ServicesAccessor, viewId?: string): Promise<void> {
 		const project = accessor.get(ISpecspliceProjectService);
 		const editorService = accessor.get(IEditorService);
 		await project.restore();
-		if (project.activeView) { project.showDiagram(project.activeView.id); }
+		const target = viewId ?? project.activeView?.id;
+		if (target) { project.showDiagram(target); }
 		const pane = await editorService.openEditor({ resource: SpecspliceInput.RESOURCE, options: { pinned: true, revealIfOpened: true } });
 		if (pane instanceof SpecspliceEditor) { pane.showWorkspace(); }
 	}

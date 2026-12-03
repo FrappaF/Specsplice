@@ -1,14 +1,18 @@
 import { localize } from '../../../../nls.js';
 import { type SemanticModelV4 } from '../common/modelTypes.js';
 import { modelProjectProfile } from '../common/modelProfiles.js';
-import { getGenerationScope, getModelReadiness } from '../common/modelReadiness.js';
+import { getModelReadiness, type ModelReadiness } from '../common/modelReadiness.js';
 import { type BlueprintEditMode } from './specspliceBlueprintEditing.js';
 
-/** Metadata shared by visual Properties and Read Diagram; unknown facts retain their reason. */
-export function specificationRows(model: SemanticModelV4, elementId: string, options: { includeOwner?: boolean } = {}): string[] {
-	const scope = getGenerationScope(model, elementId), lines: string[] = [];
+export function getSpecificationReadiness(model: SemanticModelV4, elementId: string) {
 	let profile; try { profile = modelProjectProfile(model).profile; } catch { /* Incomplete bindings remain visible below. */ }
-	const readiness = getModelReadiness(model, elementId, profile);
+	return getModelReadiness(model, elementId, profile);
+}
+
+/** Metadata shared by visual Properties and Read Diagram; unknown facts retain their reason. */
+export function specificationRows(model: SemanticModelV4, elementId: string, options: { includeOwner?: boolean; readiness?: ModelReadiness } = {}): string[] {
+	const readiness = options.readiness ?? getSpecificationReadiness(model, elementId);
+	const scope = new Set(readiness.scopeIds), lines: string[] = [];
 	lines.push(readiness.state === 'generationReady' ? localize('specsplice.spec.ready', "Specification: Ready for the Selected Profile") : readiness.state === 'draft' ? localize('specsplice.spec.draft', "Specification: Draft") : localize('specsplice.spec.structured', "Specification: Structurally Valid"));
 	for (const binding of model.foundation.platform.bindings.filter(binding => scope.has(binding.elementId) && binding.technology.state === 'unknown')) { if (binding.technology.state === 'unknown') { lines.push(localize('specsplice.spec.technologyUnknown', "Technology Unknown: {0}", binding.technology.reason)); } }
 	const owner = model.foundation.ownership.find(entry => entry.elementId === elementId);

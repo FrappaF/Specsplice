@@ -19,11 +19,11 @@ import { emptyFoundation, isSourceEvidenceModel } from '../../src/vs/workbench/c
 import { type EvidenceRecord, type ModelView, type SemanticElement, type SemanticModelV4 } from '../../src/vs/workbench/contrib/specsplice/common/modelTypes.ts';
 import { lookupDiagramElements, type DiagramElementLookup } from '../../src/vs/workbench/contrib/specsplice/common/diagramIdentity.ts';
 import { projectDescriptiveActivity } from '../../src/vs/workbench/contrib/specsplice/common/descriptiveActivity.ts';
-import { explorationReadiness } from '../../src/vs/workbench/contrib/specsplice/common/modelExploration.ts';
-import { inspectDiagramQuality, renderDiagramPreview } from '../../src/vs/workbench/contrib/specsplice/common/diagramPreview.ts';
+import { explorationReadiness, validateExploration } from '../../src/vs/workbench/contrib/specsplice/common/modelExploration.ts';
+import { inspectDiagramQuality, renderDiagramPreview, type DiagramQualityDiagnostic } from '../../src/vs/workbench/contrib/specsplice/common/diagramPreview.ts';
 import { getMandatoryC4Coverage } from '../../src/vs/workbench/contrib/specsplice/common/diagramC4Coverage.ts';
 import { isDisclosableSource } from '../code-import/paths.ts';
-import { diagramFeatureCatalog, diagramFeatureStage, diagramProjectBlockers, diagramProjectProposal, projectDrafts, scheduleMandatoryC4Diagrams, stageDiagramProject, validateDiagramPlan, type DiagramFeature, type DiagramFeatureCatalog, type DiagramFeaturePlan, type DiagramPlan, type DiagramPlanItem } from './diagramProject.ts';
+import { diagramFeatureCatalog, diagramFeatureStage, diagramProjectBlockers, diagramProjectProposal, projectDrafts, scheduleMandatoryC4Diagrams, createDiagramProjectStager, stageDiagramProject, validateDiagramPlan, type DiagramFeature, type DiagramFeatureCatalog, type DiagramFeaturePlan, type DiagramPlan, type DiagramPlanItem } from './diagramProject.ts';
 import { notationNodeSize } from '../../src/vs/workbench/contrib/specsplice/common/diagramLayout.ts';
 import { checkpointToolAllowed, diagramCheckpointSchema, maxDiagramToolResponseBytes, sameDiagramCheckpoint, type DiagramCheckpoint } from './diagramCheckpoint.ts';
 import { reusableCheckpointEvidence } from './diagramCheckpointEvidence.ts';
@@ -158,11 +158,11 @@ function auditReceipt(session: DiagramExplorationSession, revision: string, tool
 	return { revision, ...(viewId ? { viewId } : {}), nextCursor };
 }
 
-function stageTaskModel(base: SemanticModelV4, session: DiagramExplorationSession, beforeId?: string) {
+function stageTaskModel(stage: ReturnType<typeof createDiagramProjectStager>, session: DiagramExplorationSession, beforeId?: string) {
 	const nextTaskId = session.featureWorkflow ? featureStage(session).nextTaskId : undefined;
 	const index = nextTaskId ? session.tasks.findIndex(task => task.id === nextTaskId) : -1;
 	const following = index < 0 ? undefined : projectDrafts(session.proposals).find(proposal => session.tasks.slice(index + 1).some(task => task.proposalId === proposal.id))?.id;
-	return stageDiagramProject(base, session.proposals, beforeId ?? following).model;
+	return stage(session.proposals, beforeId ?? following).model;
 }
 
 function featureSessionSummary(session: DiagramExplorationSession) {
@@ -533,7 +533,8 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		for (const call of session.calls.filter(call => call.status === 'running')) { call.status = 'interrupted'; }
 		if (request.model && request.model !== session.model) { session.runs ??= []; session.runs.push({ id: randomUUID(), model: request.model, started: Date.now() }); session.model = request.model; }
 		const publishedModel = architecture(snapshot);
-		const generated = session.workflow === 'project' ? stageDiagramProject(publishedModel, session.proposals) : { model: publishedModel, blockers: [], blockedProposalIds: [] };
+		const stageProject = createDiagramProjectStager(publishedModel);
+		const generated = stageProject(session.workflow === 'project' ? session.proposals : []);
 		const generatedRevision = await diagramModelRevision(generated.model);
 		const state = await refreshExplorationAnalysis(await importCode(root, snapshot.state.projectId, { previous: snapshot.state, signal }), snapshot.state, signal);
 		// A partial semantic index is declared, not upgraded into fabricated calls after a source change.
@@ -546,7 +547,8 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		queryState.revision = contentHash(state.revision + indexScopeRevision(queryState));
 		reopenAffectedTasks(queryState, session, generated.blockedProposalIds);
 		if (session.audit && !isCompletedPublication(session) && (session.audit.sourceRevision !== queryState.revision || session.audit.draftRevision !== auditDraftRevision(generated.model) || generated.blockers.length || diagramProjectBlockers(session.plan, session.tasks, session.proposals).length)) { delete session.audit; }
-		const corrected = session.audit?.proposals.length ? stageDiagramProject(generated.model, session.audit.proposals) : generated;
+		const stageRepairs = createDiagramProjectStager(generated.model);
+		const corrected = session.audit?.proposals.length ? stageRepairs(session.audit.proposals) : generated;
 		const model = corrected.model, semanticRevision = corrected === generated ? generatedRevision : await diagramModelRevision(model);
 		if (session.workflow === 'project' && scheduleMandatoryC4Diagrams(model, session)) { delete session.audit; }
 		if (featureStage(session).phase === 'audit') {
@@ -587,13 +589,20 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 			try { await verifyKnownEvidence(queryState, session, catalogEvidence); } catch (error) { blockers.push('featureCatalogEvidence:' + (error instanceof Error ? error.message : 'invalidEvidence')); }
 			try { await verifyKnownEvidence(queryState, session, auditEvidence); } catch (error) { blockers.push('diagramAuditEvidence:' + (error instanceof Error ? error.message : 'invalidEvidence')); }
 			if (state.analysis.semanticInvalidated) { blockers.push('semanticIndexRefreshRequired'); }
-			for (const view of model.views.filter(view => drafts.some(draft => draft.patch.some(patch => patch.collection === 'views' && patch.id === view.id)))) { if (inspectDiagramQuality(model, view).some(diagnostic => diagnostic.severity === 'error')) { blockers.push('diagramGeometryInvalid:' + view.id); } }
+			const changedViewIds = new Set(drafts.flatMap(draft => draft.patch.filter(patch => patch.collection === 'views').map(patch => patch.id)));
+			const qualityByView = new Map<string, DiagramQualityDiagnostic[]>();
+			for (const view of model.views) {
+				if (!changedViewIds.has(view.id)) { continue; }
+				const quality = inspectDiagramQuality(model, view);
+				qualityByView.set(view.id, quality);
+				if (quality.some(diagnostic => diagnostic.severity === 'error')) { blockers.push('diagramGeometryInvalid:' + view.id); }
+			}
 			const featureState = featureSessionSummary(session);
 			const proposal = diagramProjectProposal(await diagramModelRevision(publishedModel), session.plan, session.tasks, proposals, blockers, session.audit ? { ...featureState, auditSourceRevision: session.audit.sourceRevision, auditDraftRevision: session.audit.draftRevision } : featureState);
 			proposal.readEvidenceIds = [...new Set([...proposal.readEvidenceIds, ...auditEvidence])];
 			if (request.action === 'review') {
-				const preview = await previewDiagramProposal(queryState, model, session, proposal, {});
-				return envelope({ ...preview, ...featureState, reviewId: proposal.id, plan: session.plan, tasks: session.tasks, proposal: { id: proposal.id, status: proposal.status, diagnostics: proposal.diagnostics, views: model.views.filter(view => proposal.patch.some(patch => patch.collection === 'views' && patch.id === view.id)) } });
+				const preview = await previewDiagramProposal(queryState, model, session, proposal, {}, qualityByView);
+				return envelope({ ...preview, ...featureState, reviewId: proposal.id, plan: session.plan, tasks: session.tasks, proposal: { id: proposal.id, status: proposal.status, diagnostics: proposal.diagnostics, views: preview.views.map(entry => entry.view) } });
 			}
 			if (!request.reviewId || request.reviewId !== proposal.id) { throw new Error('projectReviewChanged'); }
 			if (blockers.length) { throw new Error('projectNotReady:' + blockers.join(' · ')); }
@@ -651,7 +660,7 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 			if (tool !== 'specsplice_task_update' || scope?.phase !== 'diagrams' || !task || task.id !== scope.nextTaskId || task.status !== 'running' || task.proposalId !== proposalId || task.previewedProposalId !== proposalId || task.gaps.length) {
 				return envelope({ taskId: id, proposalId, gaps: task?.gaps.slice(0, 3).map(gap => gap.slice(0, 240)) ?? [] }, [{ code: 'diagramTaskNeedsReview', recoverable: true, action: 'Inspect the saved task and resolve its gaps before marking it ready.' }]);
 			}
-			const staged = stageTaskModel(publishedModel, session);
+			const staged = stageTaskModel(stageProject, session);
 			// Semantic revisions deliberately exclude manual layout. Confirm the exact views the preview checked.
 			const changedView = cleanPreview.views.some(view => canonicalJson(staged.views.find(current => current.id === view.id) ?? null) !== canonicalJson(view));
 			if (changedView || cleanPreview.indexRevision !== queryState.revision || cleanPreview.semanticRevision !== await diagramModelRevision(staged)) {
@@ -692,18 +701,18 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 			const auditCoverage = auditRevision && (tool === 'specsplice_audit_submit' || tool === 'specsplice_audit_inventory') ? auditProgress(session, auditRevision) : undefined;
 			if (!diagnostics.length && tool === 'specsplice_audit_submit' && (args as AuditSubmitRequest).complete !== false && auditCoverage && (auditCoverage.remainingViewIds.length || !auditCoverage.sourceInspected || !auditCoverage.reuseInspected)) { throw new Error('diagramAuditInspectionIncomplete'); }
 			const beforeId = session.workflow === 'project' ? tool === 'specsplice_model_propose' ? (args as DiagramProposalRequest).supersedes : tool === 'specsplice_view_preview' ? (args as { proposalId: string }).proposalId : undefined : undefined;
-			const taskModel = session.featureWorkflow && !auditing ? stageTaskModel(publishedModel, session) : model;
-			const toolModel = beforeId ? stageTaskModel(publishedModel, session, beforeId) : taskModel;
+			const taskModel = session.featureWorkflow && !auditing ? stageTaskModel(stageProject, session) : model;
+			const toolModel = beforeId ? stageTaskModel(stageProject, session, beforeId) : taskModel;
 			if (beforeId && tool === 'specsplice_model_propose' && (args as DiagramProposalRequest).baseSemanticRevision !== await diagramModelRevision(taskModel)) { throw new Error('staleSemanticRevision'); }
 			let data = diagnostics.length ? {} : await dispatchTool(tool, args, queryState, toolModel, session, signal, !!scope);
-			if (!diagnostics.length && session.workflow === 'project' && scheduleMandatoryC4Diagrams(stageDiagramProject(publishedModel, allProposals(session)).model, session)) { delete session.audit; }
+			if (!diagnostics.length && session.workflow === 'project' && scheduleMandatoryC4Diagrams(stageProject(allProposals(session)).model, session)) { delete session.audit; }
 			signal?.throwIfAborted();
 			const inspection = auditRevision && !diagnostics.length ? auditReceipt(session, auditRevision, tool, args, data) : undefined;
 			if (auditCoverage && tool === 'specsplice_audit_inventory' && !diagnostics.length) { data = { ...data, inspection: auditCoverage, ...(session.partialAudit && session.partialAudit.revision === auditRevision ? { partialReport: session.partialAudit.report } : {}) }; }
 			const stage = scope && featureStage(session);
 			if (scope && stage && !sameDiagramCheckpoint(stage, scope)) { data = { checkpointComplete: true, ...stage }; }
 			result = structuredClone(envelope(data, diagnostics));
-			if (session.workflow === 'project') { result.semanticRevision = await diagramModelRevision(auditing ? stageDiagramProject(generated.model, session.audit?.proposals ?? []).model : stageTaskModel(publishedModel, session)); }
+			if (session.workflow === 'project') { result.semanticRevision = await diagramModelRevision(auditing ? stageRepairs(session.audit?.proposals ?? []).model : stageTaskModel(stageProject, session)); }
 			const bytes = Buffer.byteLength(JSON.stringify(result));
 			const responseLimit = Math.min(maxDiagramToolResponseBytes, session.budget.maxReadBytes - session.usage.readBytes, scope && !auditing ? 512 * 1024 - (session.usage.readBytes - scope.readBytes) : Infinity);
 			if (bytes > responseLimit) { throw new Error('responseByteBudgetExhausted'); }
@@ -978,25 +987,37 @@ async function dispatchTool(tool: string, value: object, state: CodeImport, mode
 }
 
 /** Produce complete local review artifacts independently of publication. */
-async function previewDiagramProposal(state: CodeImport, candidate: SemanticModelV4, session: DiagramExplorationSession, proposal: DiagramProposal, input: { cursor?: string; limit?: number }) {
-		const selectedViews = candidate.views.filter(view => proposal.patch.some(patch => patch.collection === 'views' && patch.id === view.id));
-		const images = [];
-		for (const view of selectedViews) {
-			const svg = renderDiagramPreview(candidate, view);
-			if (Buffer.byteLength(svg) > 512 * 1024) { throw new Error('previewArtifactLimit'); }
-			const path = join(await managed(state.sourceRoot, 'exploration'), 'preview-' + contentHash(svg) + '.svg');
-			try { await writeFile(path, svg, { flag: 'wx', mode: 0o600 }); }
-			catch (error) {
-				if (!(error instanceof Error && (error as NodeJS.ErrnoException).code === 'EEXIST')) { throw error; }
-				const info = await lstat(path);
-				if (!info.isFile() || info.isSymbolicLink() || info.size > 512 * 1024 || await realpath(path) !== path || contentHash(await readFile(path, 'utf8')) !== contentHash(svg)) { throw new Error('invalidPreviewArtifact'); }
-			}
-			images.push({ path, viewId: view.id });
+async function previewDiagramProposal(state: CodeImport, candidate: SemanticModelV4, session: DiagramExplorationSession, proposal: DiagramProposal, input: { cursor?: string; limit?: number }, qualityByView?: ReadonlyMap<string, DiagramQualityDiagnostic[]>) {
+	const changedViewIds = new Set(proposal.patch.filter(patch => patch.collection === 'views').map(patch => patch.id));
+	const selectedViews = candidate.views.filter(view => changedViewIds.has(view.id));
+	const viewsById = new Map(selectedViews.map(view => [view.id, view]));
+	const elements = new Map(candidate.semantics.elements.map(element => [element.id, element]));
+	const evidenceById = new Map(session.evidence.map(entry => [entry.id, entry]));
+	const evidence = proposal.readEvidenceIds.map(id => evidenceById.get(id));
+	const diagnostics = selectedViews.length ? validateExploration(candidate) : [];
+	const views = selectedViews.map(view => ({
+		view, readiness: explorationReadiness(candidate, view.id, diagnostics),
+		quality: qualityByView?.get(view.id) ?? inspectDiagramQuality(candidate, view),
+		...(view.kind === 'activity' && view.interactionId ? { projection: projectDescriptiveActivity(candidate, view.interactionId) } : {}),
+		geometry: view.nodes.map(node => ({ ...node, ...notationNodeSize(elements.get(node.elementId)!) }))
+	}));
+	const images = [];
+	for (const view of selectedViews) {
+		const svg = renderDiagramPreview(candidate, view);
+		if (Buffer.byteLength(svg) > 512 * 1024) { throw new Error('previewArtifactLimit'); }
+		const hash = contentHash(svg), path = join(await managed(state.sourceRoot, 'exploration'), 'preview-' + hash + '.svg');
+		try { await writeFile(path, svg, { flag: 'wx', mode: 0o600 }); }
+		catch (error) {
+			if (!(error instanceof Error && (error as NodeJS.ErrnoException).code === 'EEXIST')) { throw error; }
+			const info = await lstat(path);
+			if (!info.isFile() || info.isSymbolicLink() || info.size > 512 * 1024 || await realpath(path) !== path || contentHash(await readFile(path, 'utf8')) !== hash) { throw new Error('invalidPreviewArtifact'); }
 		}
-		const changes = proposal.patch.map(patch => ({ collection: patch.collection, id: patch.id, before: patch.before === null ? null : JSON.parse(patch.before), after: patch.collection === 'views' ? candidate.views.find(view => view.id === patch.id) ?? null : patch.value }));
-		const review = { ...(session.workflow === 'project' ? { plan: session.plan ?? null, tasks: session.tasks, proposalIds: projectDrafts(allProposals(session)).map(proposal => proposal.id) } : {}), ...(session.audit ? { auditReport: session.audit.report } : {}), proposalId: proposal.id, baseSemanticRevision: proposal.baseSemanticRevision, readSet: proposal.readSet, queryIds: proposal.queryIds, changes, sourceAnchors: proposal.readEvidenceIds.map(id => session.evidence.find(entry => entry.id === id)), diagnostics: proposal.diagnostics, views: selectedViews.map(view => ({ view, quality: inspectDiagramQuality(candidate, view) })), images };
-		if (Buffer.byteLength(JSON.stringify(review)) > (session.workflow === 'project' ? 8 : 1) * 1024 * 1024) { throw new Error('reviewArtifactLimit'); }
-		const reviewFile = join(await managed(state.sourceRoot, 'exploration'), 'review-' + contentHash(canonicalJson(review)) + '.json');
-		await atomicJson(reviewFile, review);
-		return { proposalId: proposal.id, reviewFile, diff: explorationPage(changes, proposal.fingerprint, { proposalId: proposal.id }, input.cursor, input.limit ?? 12), images, views: candidate.views.filter(view => proposal.patch.some(patch => patch.collection === 'views' && patch.id === view.id)).map(view => ({ view, readiness: explorationReadiness(candidate, view.id), quality: inspectDiagramQuality(candidate, view), ...(view.kind === 'activity' && view.interactionId ? { projection: projectDescriptiveActivity(candidate, view.interactionId) } : {}), geometry: view.nodes.map(node => ({ ...node, ...notationNodeSize(candidate.semantics.elements.find(entry => entry.id === node.elementId)!) })) })), evidence: proposal.readEvidenceIds.map(id => session.evidence.find(entry => entry.id === id)), diagnostics: proposal.diagnostics };
+		images.push({ path, viewId: view.id });
+	}
+	const changes = proposal.patch.map(patch => ({ collection: patch.collection, id: patch.id, before: patch.before === null ? null : JSON.parse(patch.before), after: patch.collection === 'views' ? viewsById.get(patch.id) ?? null : patch.value }));
+	const review = { ...(session.workflow === 'project' ? { plan: session.plan ?? null, tasks: session.tasks, proposalIds: projectDrafts(allProposals(session)).map(proposal => proposal.id) } : {}), ...(session.audit ? { auditReport: session.audit.report } : {}), proposalId: proposal.id, baseSemanticRevision: proposal.baseSemanticRevision, readSet: proposal.readSet, queryIds: proposal.queryIds, changes, sourceAnchors: evidence, diagnostics: proposal.diagnostics, views: views.map(({ view, quality }) => ({ view, quality })), images };
+	if (Buffer.byteLength(JSON.stringify(review)) > (session.workflow === 'project' ? 8 : 1) * 1024 * 1024) { throw new Error('reviewArtifactLimit'); }
+	const reviewFile = join(await managed(state.sourceRoot, 'exploration'), 'review-' + contentHash(canonicalJson(review)) + '.json');
+	await atomicJson(reviewFile, review);
+	return { proposalId: proposal.id, reviewFile, diff: explorationPage(changes, proposal.fingerprint, { proposalId: proposal.id }, input.cursor, input.limit ?? 12), images, views, evidence, diagnostics: proposal.diagnostics };
 }

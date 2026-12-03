@@ -47,6 +47,17 @@ test('parallel, reverse and self connections have distinct paths reaching node b
 	assert.ok(routes[3].length >= 4);
 });
 
+test('occupied segments penalize positive-length collinear overlaps in either direction', () => {
+	const nodes = [{ id: 'left', x: 0, y: 0, width: 60, height: 40 }, { id: 'right', x: 240, y: 0, width: 60, height: 40 }];
+	const route = occupied => routeDiagramConnection(nodes, 'left', 'right', 0, { sourceOffset: 0, targetOffset: 0, occupied });
+	const direct = route([]);
+	const backward = [{ x: 220, y: 20 }, { x: 80, y: 20 }];
+	const detour = route([backward]);
+	assert.notDeepEqual(detour, direct);
+	assert.deepEqual(route([[...backward].reverse()]), detour);
+	assert.deepEqual(route([[{ x: 150, y: -20 }, { x: 150, y: 60 }], [{ x: 220, y: 20 }, { x: 240, y: 20 }]]), direct);
+});
+
 test('overlapping layouts with no available ports report failure instead of drawing through nodes', () => {
 	assert.equal(routeDiagramConnection([...boxes, { id: 'cover', x: 0, y: 0, width: 290, height: 300 }], 'from', 'to'), undefined);
 	assert.equal(routeDiagramConnection(boxes, 'removed', 'to'), undefined);
