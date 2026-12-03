@@ -46,6 +46,7 @@ const commands: IJSONSchema = { oneOf: [
 	object({ kind: constant('view'), ref: id, name: string, viewKind: supportedViewKind, intent: string, elementIds: list(id, 80), relationIds: ids, featureId: id, subjectId: id, contextIds: ids, scenarioId: id }, ['featureId', 'subjectId', 'contextIds', 'scenarioId'])
 ] };
 const auditFinding = object({ id, category: choice(['missing', 'inconsistent', 'duplicate', 'improvement']), summary: string, recommendation: string, viewIds: ids, evidenceIds: ids });
+export const maxDiagramAuditFindings = 30;
 const auditProposal = object({ proposalId, baseSemanticRevision: id, readEvidenceIds: ids, readObjectIds: ids, queryIds: ids, commands: list(commands, 48) }, ['readObjectIds']);
 /** A concrete command envelope survives clients that abbreviate nested JSON Schema unions. */
 export const diagramProposalExample = {
@@ -88,10 +89,10 @@ export const diagramToolDefinitions: DiagramToolDefinition[] = [
 
 /** Only dedicated audit and repair checkpoints expose these tools. */
 export const diagramAuditToolDefinitions: DiagramToolDefinition[] = [
-	{ name: 'specsplice_audit_inventory', description: 'List all staged views and page through the imported file inventory. Compare the view set with implementation, tests and entry points.', inputSchema: object(page, ['cursor', 'limit']), readOnly: true },
+	{ name: 'specsplice_audit_inventory', description: 'List all staged views, saved inspection progress and any accumulated partial audit report. Page through the imported file inventory. Compare the view set with implementation, tests and entry points.', inputSchema: object(page, ['cursor', 'limit']), readOnly: true },
 	{ name: 'specsplice_audit_diagram', description: 'Inspect a specific staged diagram. Page through its semantic elements, relations, interaction steps, alternative frames and supporting source evidence.', inputSchema: object({ viewId: id, ...page }, ['cursor', 'limit']), readOnly: true },
 	{ name: 'specsplice_audit_reuse', description: 'Inspect canonical elements and relations across the staged views. Pages include IDs, usage, source evidence and possible same-name identities for comparison.', inputSchema: object(page, ['cursor', 'limit']), readOnly: true },
-	{ name: 'specsplice_audit_submit', description: 'Save the independent review report. Cite versioned source evidence for each actionable finding, list affected view IDs, and describe the correction. Submit an empty findings array when the review finds no actionable gaps.', inputSchema: object({ summary: string, findings: list(auditFinding, 30) }), readOnly: false },
+	{ name: 'specsplice_audit_submit', description: 'Save the independent review report. Set complete to false to checkpoint a partial report without completing the audit. Include the accumulated summary and new or updated findings with stable IDs; saved findings are merged by ID. Cite versioned source evidence for each actionable finding, list affected view IDs, and describe the correction. Complete the audit (the default) only after the full required inspection; an empty findings array adds no new findings and preserves saved ones.', inputSchema: object({ summary: string, findings: list(auditFinding, maxDiagramAuditFindings), complete: { type: 'boolean' } }, ['complete']), readOnly: false },
 	{ name: 'specsplice_audit_report', description: 'Read the saved audit report and identify the current finding to correct.', inputSchema: object({}), readOnly: true },
 	{ name: 'specsplice_audit_repair', description: 'Correct the current finding in the unpublished model with one or more typed transactions. Use the current semanticRevision for the batch, reuse canonical IDs, and describe the applied correction. Source code and the published model are outside this tool. Example proposal: ' + JSON.stringify({ ...diagramProposalExample, taskId: undefined }), inputSchema: object({ findingId: id, resolution: string, proposals: list(auditProposal, 12) }), readOnly: false }
 ];

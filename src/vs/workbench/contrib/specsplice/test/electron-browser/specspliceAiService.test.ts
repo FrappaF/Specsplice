@@ -1179,6 +1179,65 @@ suite('Specsplice native AI orchestration', () => {
 		assert.deepStrictEqual([states.length, f.chatRequests.length, f.service.diagramExploration?.phase, f.service.diagramExplorationIssue], [0, 5, 'review', undefined]);
 	});
 
+	test('an audit continues through saved inspection milestones across provider turns', async () => {
+		const f = fixture();
+		const auditProgress = { revision: 'audit-revision', milestone: 0, remainingViewIds: ['overview', 'detail'], partialViews: [], sourceInspected: false, reuseInspected: false };
+		f.setFeatureState({ phase: 'audit', auditProgress });
+		const states: Partial<CodeDiagramExploration>[] = [
+			{ phase: 'audit', auditProgress: { ...auditProgress, milestone: 1, sourceInspected: true } },
+			{ phase: 'audit', auditProgress: { ...auditProgress, milestone: 2, sourceInspected: true, partialViews: [{ viewId: 'overview', cursor: 'next-page' }] } },
+			{ phase: 'audit', auditProgress: { ...auditProgress, milestone: 3, sourceInspected: true, remainingViewIds: ['detail'] } },
+			{ phase: 'audit', auditProgress: { ...auditProgress, milestone: 4, sourceInspected: true, remainingViewIds: [] } },
+			{ phase: 'audit', auditProgress: { ...auditProgress, milestone: 5, sourceInspected: true, remainingViewIds: [], reuseInspected: true } },
+			{ phase: 'review' }
+		];
+		f.handleCheckpoint(async () => {
+			assert.equal(f.service.diagramLiveProgress?.retrying, f.chatRequests.length > 1);
+			f.setFeatureState(states.shift()!);
+			return 'Saved the next inspection';
+		});
+		await f.service.buildDiagrams();
+		assert.deepStrictEqual([states.length, f.chatRequests.length, f.service.diagramExploration?.phase, f.service.diagramExplorationIssue], [0, 6, 'review', undefined]);
+	});
+
+	test('an audit with unchanged inspection progress pauses despite additional tool calls', async () => {
+		const f = fixture();
+		const auditProgress = { revision: 'audit-revision', milestone: 2, remainingViewIds: ['detail'], partialViews: [], sourceInspected: true, reuseInspected: false };
+		f.setFeatureState({ phase: 'audit', auditProgress });
+		f.handleCheckpoint(async request => {
+			const calls = f.chatRequests.length;
+			const usage = { ...f.service.diagramExploration!.usage, toolCalls: calls, readBytes: calls * 100 };
+			f.setFeatureState({ phase: 'audit', auditProgress, usage, toolActivity: [{ id: `duplicate-inspection-${calls}`, turnId: request.requestId, tool: 'specsplice_audit_diagram', state: 'complete' }] });
+			return 'Audit incomplete';
+		});
+		await f.service.buildDiagrams();
+		assert.deepStrictEqual([f.chatRequests.length, f.service.diagramExploration?.phase, f.service.diagramExploration?.auditProgress], [2, 'audit', auditProgress]);
+		assert.match(f.service.diagramExplorationIssue!, /AI Provider Returned Without Completing/);
+	});
+
+	test('a new audit revision resets the stalled-attempt baseline', async () => {
+		const f = fixture();
+		const oldAudit = { revision: 'old-revision', milestone: 10, remainingViewIds: [], partialViews: [], sourceInspected: true, reuseInspected: true };
+		const newAudit = { revision: 'new-revision', milestone: 0, remainingViewIds: ['detail'], partialViews: [], sourceInspected: false, reuseInspected: false };
+		f.setFeatureState({ phase: 'audit', auditProgress: oldAudit });
+		const states: Partial<CodeDiagramExploration>[] = [
+			{ phase: 'audit', auditProgress: oldAudit },
+			{ phase: 'audit', auditProgress: newAudit },
+			{ phase: 'audit', auditProgress: { ...newAudit, milestone: 1, sourceInspected: true } },
+			{ phase: 'audit', auditProgress: { ...newAudit, milestone: 2, sourceInspected: true, remainingViewIds: [] } },
+			{ phase: 'review' }
+		];
+		f.handleCheckpoint(async () => {
+			if (f.chatRequests.length === 3) {
+				assert.equal(f.service.diagramLiveProgress?.retrying, false);
+			}
+			f.setFeatureState(states.shift()!);
+			return 'Audit incomplete';
+		});
+		await f.service.buildDiagrams();
+		assert.deepStrictEqual([states.length, f.chatRequests.length, f.service.diagramExploration?.phase, f.service.diagramExplorationIssue], [0, 5, 'review', undefined]);
+	});
+
 	test('a non-advancing checkpoint retries the actual validation failure once and then pauses without losing its draft', async () => {
 		const f = fixture();
 		const checkpoint = { phase: 'diagrams' as const, nextTaskId: 'checkout-structure' };

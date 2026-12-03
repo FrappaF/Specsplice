@@ -802,6 +802,11 @@ test('feature diagrams share stable identities and all audit findings are repair
 	await assert.rejects(f.request({ action: 'publishAll', reviewId: pending.data.reviewId }), /projectNotReady/);
 
 	const storeId = proposal.aliases['@store'], purchaseViewId = proposal.aliases['@view'], stockViewId = stockProposal.aliases['@view'], returnsViewId = returnProposal.aliases['@view'];
+	const summary = 'The diagrams share the store. Its scope and the lifecycle across features need to be made explicit.';
+	const findings = [
+		{ id: 'shared-store', category: 'improvement', summary: 'The store label omits its shared role.', recommendation: 'Name the existing store Shared Inventory.', viewIds: [purchaseViewId, returnsViewId], evidenceIds: [...f.purchase.evidenceIds, ...f.returns.evidenceIds] },
+		{ id: 'shared-lifecycle', category: 'missing', summary: 'There is no shared view for the two inventory operations.', recommendation: 'Add a view connecting reserving and releasing through the existing inventory.', viewIds: [purchaseViewId, returnsViewId], evidenceIds: [...f.purchase.evidenceIds, ...f.returns.evidenceIds] },
+	];
 	const firstAuditor = await checkpointTools('independent-audit');
 	assert.equal((await firstAuditor('specsplice_model_propose', first)).diagnostics[0].code, 'toolOutsideDiagramCheckpoint');
 	assert.equal((await firstAuditor('specsplice_model_query_batch', { queries })).diagnostics[0].code, 'toolOutsideDiagramCheckpoint');
@@ -810,11 +815,29 @@ test('feature diagrams share stable identities and all audit findings are repair
 	const firstPage = await firstAuditor('specsplice_audit_diagram', { viewId: purchaseViewId, limit: 1 });
 	assert.deepEqual(firstPage.diagnostics, []);
 	assert.ok(firstPage.data.objects.nextCursor);
+	const firstProgress = (await f.request({ action: 'status' })).data.auditProgress;
+	assert.deepEqual([firstProgress.milestone, firstProgress.partialViews], [1, [{ viewId: purchaseViewId, cursor: firstPage.data.objects.nextCursor }]]);
 	const audit = await checkpointTools('resume-audit');
 	const lastPageCursor = firstPage.data.objects.nextCursor.replace(/:\d+$/, ':' + (firstPage.data.objects.total - 1));
 	assert.notEqual(lastPageCursor, firstPage.data.objects.nextCursor);
 	const skippedPage = await audit('specsplice_audit_diagram', { viewId: purchaseViewId, cursor: lastPageCursor, limit: 1 });
 	assert.equal(skippedPage.data.objects.nextCursor, null);
+	assert.deepEqual((await f.request({ action: 'status' })).data.auditProgress, firstProgress, 'skipping uninspected pages must not advance coverage');
+	const secondPage = await audit('specsplice_audit_diagram', { viewId: purchaseViewId, cursor: firstPage.data.objects.nextCursor, limit: 1 });
+	assert.ok(secondPage.data.objects.nextCursor);
+	const secondProgress = (await f.request({ action: 'status' })).data.auditProgress;
+	assert.ok(secondProgress.milestone > firstProgress.milestone);
+	await audit('specsplice_audit_diagram', { viewId: purchaseViewId, limit: 1 });
+	assert.deepEqual((await f.request({ action: 'status' })).data.auditProgress, secondProgress, 're-reading an earlier page must not advance or rewind the checkpoint');
+	const partialReport = { summary: 'The purchase diagram uses a shared store.', findings: [findings[0]] };
+	const partialSubmission = await audit('specsplice_audit_submit', { ...partialReport, complete: false });
+	assert.deepEqual([partialSubmission.diagnostics, partialSubmission.data.partialReport, partialSubmission.data.checkpointComplete], [[], partialReport, undefined]);
+	assert.equal((await f.request({ action: 'open' })).data.phase, 'audit');
+	assert.equal((await audit('specsplice_audit_submit', { summary, findings: [] })).diagnostics[0].code, 'diagramAuditInspectionIncomplete');
+	assert.deepEqual((await audit('specsplice_audit_inventory')).data.partialReport, partialReport);
+	const beforeRepeatedPartial = (await f.request({ action: 'status' })).data.auditProgress;
+	await audit('specsplice_audit_submit', { ...partialReport, complete: false });
+	assert.deepEqual((await f.request({ action: 'status' })).data.auditProgress, beforeRepeatedPartial, 'saving the same finding twice is not another milestone');
 	const inspectDiagram = async (viewId: string, name: string, cursor: string | null = null) => {
 		do {
 			const diagram = await audit('specsplice_audit_diagram', { viewId, ...(cursor ? { cursor } : {}) });
@@ -826,13 +849,20 @@ test('feature diagrams share stable identities and all audit findings are repair
 	assert.deepEqual(inventory.diagnostics, []);
 	assert.deepEqual(inventory.data.views.map(view => view.id).sort(), [...baselineViewIds, purchaseViewId, stockViewId, returnsViewId].sort());
 	assert.deepEqual(inventory.data.inspection.remainingViewIds.sort(), [purchaseViewId, stockViewId, returnsViewId].sort());
-	await inspectDiagram(purchaseViewId, purchase.name, firstPage.data.objects.nextCursor);
+	assert.deepEqual(inventory.data.inspection.partialViews, [{ viewId: purchaseViewId, cursor: secondPage.data.objects.nextCursor }]);
+	assert.deepEqual(inventory.data.partialReport, partialReport);
+	await inspectDiagram(purchaseViewId, purchase.name, secondPage.data.objects.nextCursor);
 	assert.deepEqual((await audit('specsplice_audit_inventory')).data.inspection.remainingViewIds.sort(), [stockViewId, returnsViewId].sort());
 	for (const { id: viewId, name } of inventory.data.views.filter(view => view.id !== purchaseViewId)) {
 		await inspectDiagram(viewId, name);
 	}
 	for (const { file, revision } of inventory.data.files.items) {
+		const beforeRead = (await f.request({ action: 'status' })).data.auditProgress.milestone;
 		assert.deepEqual((await audit('specsplice_source_read', { file, revision })).diagnostics, []);
+		const afterRead = (await f.request({ action: 'status' })).data.auditProgress;
+		assert.ok(afterRead.milestone > beforeRead);
+		assert.deepEqual((await audit('specsplice_source_read', { file, revision })).diagnostics, []);
+		assert.deepEqual((await f.request({ action: 'status' })).data.auditProgress, afterRead, 'repeated source reads do not advance durable review progress');
 	}
 	let reusePage = await audit('specsplice_audit_reuse', { limit: 1 });
 	assert.deepEqual(reusePage.diagnostics, []);
@@ -846,16 +876,29 @@ test('feature diagrams share stable identities and all audit findings are repair
 	}
 	assert.deepEqual(identities.find(object => object.id === storeId).viewIds.sort(), [purchaseViewId, stockViewId, returnsViewId].sort());
 
-	const summary = 'The diagrams share the store. Its scope and the lifecycle across features need to be made explicit.';
-	const findings = [
-		{ id: 'shared-store', category: 'improvement', summary: 'The store label omits its shared role.', recommendation: 'Name the existing store Shared Inventory.', viewIds: [purchaseViewId, returnsViewId], evidenceIds: [...f.purchase.evidenceIds, ...f.returns.evidenceIds] },
-		{ id: 'shared-lifecycle', category: 'missing', summary: 'There is no shared view for the two inventory operations.', recommendation: 'Add a view connecting reserving and releasing through the existing inventory.', viewIds: [purchaseViewId, returnsViewId], evidenceIds: [...f.purchase.evidenceIds, ...f.returns.evidenceIds] },
-	];
+	const completedProgress = (await f.request({ action: 'status' })).data.auditProgress;
+	assert.deepEqual([completedProgress.remainingViewIds, completedProgress.sourceInspected, completedProgress.reuseInspected], [[], true, true]);
+	const sessionFile = join(f.root, '.ordito', 'exploration', f.opened.sessionId + '.json');
+	const partiallyAuditedSession = await readFile(sessionFile, 'utf8');
+	const changedDraft = JSON.parse(partiallyAuditedSession);
+	changedDraft.proposals.find(proposal => proposal.id === 'stock-first').patch.find(patch => patch.id === stockViewId).value.spec.intent = 'Changed the scope under audit';
+	try {
+		await writeFile(sessionFile, JSON.stringify(changedDraft));
+		assert.equal((await f.request({ action: 'status' })).data.auditProgress, undefined);
+		const changedProgress = (await f.request({ action: 'open' })).data.auditProgress;
+		assert.notEqual(changedProgress.revision, completedProgress.revision);
+		assert.deepEqual([changedProgress.milestone, changedProgress.sourceInspected, changedProgress.reuseInspected], [0, false, false]);
+		const changedAudit = await checkpointTools('changed-audit');
+		assert.equal((await changedAudit('specsplice_audit_inventory')).data.partialReport, undefined);
+		assert.equal((await changedAudit('specsplice_audit_submit', { summary, findings: [] })).diagnostics[0].code, 'diagramAuditInspectionIncomplete');
+	} finally {
+		await writeFile(sessionFile, partiallyAuditedSession);
+	}
 	assert.equal((await audit('specsplice_audit_submit', { summary, findings: [{ ...findings[0], evidenceIds: ['fabricated'] }] })).diagnostics[0].code, 'missingEvidence');
-	const audited = await audit('specsplice_audit_submit', { summary, findings });
-	assert.deepEqual(audited.diagnostics, []);
+	const audited = await audit('specsplice_audit_submit', { summary, findings: [findings[1]] });
+	assert.deepEqual([audited.diagnostics, audited.data.checkpointComplete], [[], true]);
 	const reopenedAudit = await f.request({ action: 'open' });
-	assert.deepEqual([reopenedAudit.data.phase, reopenedAudit.data.nextFindingId, reopenedAudit.data.auditReport.summary], ['repair', findings[0].id, summary]);
+	assert.deepEqual([reopenedAudit.data.phase, reopenedAudit.data.nextFindingId, reopenedAudit.data.auditReport], ['repair', findings[0].id, { summary, findings }]);
 	const repairStore = await checkpointTools('repair-store');
 	const invalidRepair = await repairStore('specsplice_audit_repair', {
 		findingId: findings[0].id, resolution: 'Rename the store.', proposals: [{ proposalId: 'audit-invalid', baseSemanticRevision: reopenedAudit.semanticRevision, readEvidenceIds: [], queryIds: [], commands: [
@@ -905,7 +948,6 @@ test('feature diagrams share stable identities and all audit findings are repair
 	assert.deepEqual([review.data.phase, review.data.proposal.status, review.data.images.length], ['review', 'ready', 4]);
 	assert.equal(review.data.auditReport.summary, summary);
 	assert.deepEqual(review.data.auditReport.findings.map(finding => [finding.id, Boolean(finding.resolution)]), findings.map(finding => [finding.id, true]));
-	const sessionFile = join(f.root, '.ordito', 'exploration', f.opened.sessionId + '.json');
 	const auditedSession = await readFile(sessionFile, 'utf8');
 	const changedSession = JSON.parse(auditedSession);
 	changedSession.proposals.find(proposal => proposal.id === 'stock-first').patch.find(patch => patch.id === stockViewId).value.spec.intent = 'Changed scope of the staged stock view';

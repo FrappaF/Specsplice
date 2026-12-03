@@ -80,6 +80,17 @@ export interface CodeDiagramAuditReport {
 	findings: CodeDiagramAuditFinding[];
 }
 
+/** Revision-bound inspection progress from the audit journal, independent of provider turns. */
+export interface CodeDiagramAuditProgress {
+	revision: string;
+	milestone: number;
+	remainingViewIds: string[];
+	partialViews: { viewId: string; cursor: string }[];
+	sourceInspected: boolean;
+	reuseInspected: boolean;
+	reuseCursor?: string;
+}
+
 /** Compact product state; detailed receipts and proposals stay in the project journal. */
 export interface CodeDiagramExploration {
 	sessionId: string; model: string;
@@ -89,6 +100,7 @@ export interface CodeDiagramExploration {
 	nextTaskId?: string;
 	nextFindingId?: string;
 	auditReport?: CodeDiagramAuditReport;
+	auditProgress?: CodeDiagramAuditProgress;
 	featureCatalog?: { revision: string; features: { id: string; name: string; description: string; evidenceIds: string[]; dependsOn: string[]; elementId?: string }[] };
 	featurePlans?: { featureId?: string; gaps: string[] }[];
 	plan?: { revision: string; items: { id: string; name: string; viewKind: import('./modelTypes.js').ModelView['kind']; intent: string; rationale: string; parentId?: string; featureId?: string; dependsOn: string[]; requiredC4?: true; requiredC4ViewId?: string }[] };

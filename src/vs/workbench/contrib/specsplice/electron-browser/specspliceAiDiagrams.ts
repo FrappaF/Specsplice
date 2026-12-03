@@ -58,11 +58,13 @@ interface ExplorationSession {
 function checkpoint(state: CodeDiagramExploration): string {
 	const parts = [state.phase, state.nextFeatureId, state.nextTaskId];
 	if (state.nextFindingId) { parts.push(state.nextFindingId); }
+	if (state.phase === 'audit' && state.auditProgress) { parts.push(state.auditProgress.revision); }
 	return JSON.stringify(parts);
 }
 
-/** Only durable diagram milestones count as progress, not additional reads, retries or tool calls. */
+/** Count durable diagram and audit milestones, not repeated reads, retries or tool calls. */
 function checkpointMilestone(state: CodeDiagramExploration): number {
+	if (state.phase === 'audit') { return state.auditProgress?.milestone ?? 0; }
 	const task = state.tasks.find(entry => entry.id === state.nextTaskId);
 	const draft = task?.proposalId ? state.proposals.find(entry => entry.id === task.proposalId) : undefined;
 	if (draft?.status === 'ready') { return task?.previewedProposalId === draft.id ? 4 : 3; }
