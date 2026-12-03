@@ -11,7 +11,7 @@ import { contentHash, sourceFile } from '../runtime/sourceChanges.ts';
 import { applyReconciliation, assertNoInterruptedOperation, operationHistory, recoverReconciliation } from '../code-import/reconciliationJournal.ts';
 import { ExplorationSourceRangeError, explorationCapabilities, explorationPage, refreshExplorationAnalysis, indexScopeRevision, readExplorationSource, searchExplorationSource, sourceRole, type ExplorationCapabilities, type IndexQuery } from '../code-import/explorationIndex.ts';
 import { diagramAuditToolDefinitions, diagramElementMatchGuide, diagramProposalExample, diagramSessionInstruction, diagramToolDefinitions, diagramViewCatalog, diagramViewCommandExamples, maxDiagramAuditFindings } from '../../src/vs/workbench/contrib/specsplice/common/diagramTools.ts';
-import { defaultProjectDiagramExplorationBudget, getDiagramBudgetExtensionCapacity, isDiagramExplorationBudget, maximumDiagramExplorationBudget, type DiagramExplorationBudget } from '../../src/vs/workbench/contrib/specsplice/common/diagramExplorationBudget.ts';
+import { defaultProjectDiagramExplorationBudget, getDiagramBudgetExtensionCapacity, isDiagramExplorationBudget, maximumSafeDiagramExplorationBudget, type DiagramExplorationBudget } from '../../src/vs/workbench/contrib/specsplice/common/diagramExplorationBudget.ts';
 import { applyDiagramProposal, diagramModelRevision, proposeDiagramModel, type DiagramProposal, type DiagramProposalRequest } from '../../src/vs/workbench/contrib/specsplice/common/modelProposals.ts';
 import { migrateSemanticModelToV5 } from '../../src/vs/workbench/contrib/specsplice/common/modelMigration.ts';
 import { canonicalJson } from '../../src/vs/workbench/contrib/specsplice/common/modelSerialization.ts';
@@ -293,8 +293,8 @@ function budget(value: ExplorationBudget): ExplorationBudget {
 
 /** Apply a validated increment under the session lock, retaining all consumed usage. */
 function extendBudget(session: DiagramExplorationSession, increase: ExplorationBudget, now: number): void {
-	const keys = Object.keys(maximumDiagramExplorationBudget) as (keyof ExplorationBudget)[];
-	if (!keys.every(key => Number.isSafeInteger(increase[key]) && increase[key] >= 0 && increase[key] <= maximumDiagramExplorationBudget[key]) || !keys.some(key => increase[key] > 0)) { throw new Error('invalidSessionBudgetIncrease'); }
+	const keys = Object.keys(maximumSafeDiagramExplorationBudget) as (keyof ExplorationBudget)[];
+	if (!keys.every(key => Number.isSafeInteger(increase[key]) && increase[key] >= 0) || !keys.some(key => increase[key] > 0)) { throw new Error('invalidSessionBudgetIncrease'); }
 	const elapsedMs = Math.max(0, now - session.created);
 	const remainingMs = Math.max(0, session.budget.maxDurationMs - elapsedMs);
 	const capacity = getDiagramBudgetExtensionCapacity(session.budget, session.usage, remainingMs);
@@ -677,7 +677,9 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		const previousBytes = session.usage.readBytes;
 		const recordOutput = (result: DiagramExplorationResult) => {
 			call.outputBytes = Buffer.byteLength(JSON.stringify(result));
-			session.usage.readBytes = previousBytes + call.outputBytes;
+			// A diagnostic receipt can exceed the last remaining byte. Preserve ordinary
+			// accounting, but never emit a counter that cannot be represented exactly.
+			session.usage.readBytes = Math.min(maximumSafeDiagramExplorationBudget.maxReadBytes, previousBytes + call.outputBytes);
 			call.diagnostics = result.diagnostics.map(diagnostic => String((diagnostic as { code?: unknown }).code ?? 'toolFailure'));
 			if (call.diagnostics.length) { call.diagnosticDetails = receiptDiagnosticDetails(result.diagnostics); }
 			call.durationMs = Date.now() - started;

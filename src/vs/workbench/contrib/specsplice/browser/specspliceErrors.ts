@@ -209,7 +209,7 @@ export function describeSpecspliceError(error: unknown, context: SpecspliceError
 		return info(localize('specsplice.error.network.cause', "The remote service could not be reached or the connection was interrupted."), localize('specsplice.error.network.fix', "Check your network connection and any proxy settings, then retry the request."));
 	}
 	if (/sessionBudgetIncreaseExceedsLimit/i.test(message)) {
-		return info(localize('specsplice.error.budgetIncrease.cause', "The requested increase is larger than the remaining capacity for this exploration."), localize('specsplice.error.budgetIncrease.fix', "Open Add Exploration Budget again to see the available amounts."));
+		return info(localize('specsplice.error.budgetIncrease.cause', "The increased budget would exceed the largest number that can be represented exactly."), localize('specsplice.error.budgetIncrease.fix', "Open Add Exploration Budget again and enter a smaller increase. Your existing budget and drafts are retained."));
 	}
 	if (/request budget allows no AI calls|(?:context|request|session|input|byte|call|preparation).*(?:exceeds|exhausted|budget)|invalidSessionBudget|sessionStorageLimit/i.test(message)) {
 		return info(localize('specsplice.error.budget.cause', "The request exceeds a configured size, time or AI request limit, or the configured budget is invalid."), localize('specsplice.error.budget.fix', "Narrow the selected scope or review the request budget in AI Settings, then prepare the request again."));

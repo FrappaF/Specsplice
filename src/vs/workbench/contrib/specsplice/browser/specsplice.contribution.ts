@@ -38,7 +38,7 @@ import { IConfigurationService, ConfigurationTarget } from '../../../../platform
 import { defaultDiagramCheckpointTimeoutMinutes, maxDiagramCheckpointTimeoutMinutes } from '../common/codeBridge.js';
 import { aiReasoningEffortSetting, cliReasoningEfforts } from '../common/aiReasoningEffort.js';
 import { diagramCheckpointReasoningEffortSetting, diagramCheckpointTimeoutSetting, diagramExplorationBudgetSetting } from '../common/diagramExplorationSettings.js';
-import { defaultProjectDiagramExplorationBudget, maximumDiagramExplorationBudget, minimumDiagramExplorationBudget } from '../common/diagramExplorationBudget.js';
+import { defaultProjectDiagramExplorationBudget, maximumSafeDiagramExplorationBudget, minimumDiagramExplorationBudget } from '../common/diagramExplorationBudget.js';
 import { specspliceMetadataNames } from './specspliceProjectFiles.js';
 
 class SpecspliceCompatibility extends Disposable {
@@ -310,10 +310,10 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			additionalProperties: false,
 			required: ['maxToolCalls', 'maxReadBytes', 'maxDurationMs', 'maxModelTurns'],
 			properties: {
-				maxToolCalls: { type: 'integer', minimum: minimumDiagramExplorationBudget.maxToolCalls, maximum: maximumDiagramExplorationBudget.maxToolCalls },
-				maxReadBytes: { type: 'integer', minimum: minimumDiagramExplorationBudget.maxReadBytes, maximum: maximumDiagramExplorationBudget.maxReadBytes },
-				maxDurationMs: { type: 'integer', minimum: minimumDiagramExplorationBudget.maxDurationMs, maximum: maximumDiagramExplorationBudget.maxDurationMs },
-				maxModelTurns: { type: 'integer', minimum: minimumDiagramExplorationBudget.maxModelTurns, maximum: maximumDiagramExplorationBudget.maxModelTurns }
+				maxToolCalls: { type: 'integer', minimum: minimumDiagramExplorationBudget.maxToolCalls, maximum: maximumSafeDiagramExplorationBudget.maxToolCalls },
+				maxReadBytes: { type: 'integer', minimum: minimumDiagramExplorationBudget.maxReadBytes, maximum: maximumSafeDiagramExplorationBudget.maxReadBytes },
+				maxDurationMs: { type: 'integer', minimum: minimumDiagramExplorationBudget.maxDurationMs, maximum: maximumSafeDiagramExplorationBudget.maxDurationMs },
+				maxModelTurns: { type: 'integer', minimum: minimumDiagramExplorationBudget.maxModelTurns, maximum: maximumSafeDiagramExplorationBudget.maxModelTurns }
 			}
 		}
 	}

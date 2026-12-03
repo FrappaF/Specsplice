@@ -1,6 +1,6 @@
 import * as dom from '../../../../base/browser/dom.js';
 import { localize } from '../../../../nls.js';
-import { diagramBudgetExtensionPresets, maximumDiagramExplorationBudget, minimumDiagramExplorationBudget, projectDiagramBudgetPresets, type DiagramExplorationBudget } from '../common/diagramExplorationBudget.js';
+import { diagramBudgetExtensionPresets, maximumSafeDiagramExplorationBudget, minimumDiagramExplorationBudget, projectDiagramBudgetPresets, type DiagramExplorationBudget } from '../common/diagramExplorationBudget.js';
 import { SpecspliceFormDialog } from './specspliceFormDialog.js';
 
 export type SpecspliceDiagramBudgetFormOptions = { mode: 'default'; budget: DiagramExplorationBudget } | { mode: 'extension'; capacity: DiagramExplorationBudget };
@@ -12,11 +12,18 @@ interface BudgetField {
 	format(value: number): string;
 }
 
-function validateAmount(value: string, minimum: number, maximum: number): string | undefined {
+function validateAmount(value: string, minimum: number, unit: number, capacity: number): string | undefined {
 	const text = value.trim();
 	const amount = Number(text);
-	if (!/^\d+$/.test(text) || !Number.isSafeInteger(amount) || amount < minimum || amount > maximum) {
-		return localize('specsplice.diagram.budgetForm.amountRange', "Enter a whole number from {0} to {1}.", minimum, maximum);
+	if (!/^\d+$/.test(text) || amount < minimum) {
+		return localize('specsplice.diagram.budgetForm.amountMinimum', "Enter a whole number of at least {0}.", minimum);
+	}
+	const converted = amount * unit;
+	if (!Number.isSafeInteger(amount) || !Number.isSafeInteger(converted)) {
+		return localize('specsplice.diagram.budgetForm.amountPrecision', "This amount is too large to represent exactly. Enter a smaller whole number.");
+	}
+	if (converted > capacity) {
+		return localize('specsplice.diagram.budgetForm.amountCapacity', "This increase exceeds the remaining numeric capacity. Enter a whole number no greater than {0}.", Math.floor(capacity / unit));
 	}
 	return undefined;
 }
@@ -50,7 +57,7 @@ export class SpecspliceDiagramBudgetForm extends SpecspliceFormDialog {
 			{ value: 'large', label: large, budget: projectDiagramBudgetPresets.large }
 		];
 		const initial = extension ? diagramBudgetExtensionPresets.small : options.budget;
-		const capacity = extension ? options.capacity : maximumDiagramExplorationBudget;
+		const capacity = extension ? options.capacity : maximumSafeDiagramExplorationBudget;
 		const fieldSpecs: { key: keyof DiagramExplorationBudget; unit: number; label: string }[] = [
 			{ key: 'maxToolCalls', unit: 1, label: extension ? localize('specsplice.diagram.budgetForm.addCalls', "Additional Local Tool Calls") : localize('specsplice.diagram.budgetForm.calls', "Local Tool Calls") },
 			{ key: 'maxReadBytes', unit: 1024, label: extension ? localize('specsplice.diagram.budgetForm.addData', "Additional Retrieved Data (KiB)") : localize('specsplice.diagram.budgetForm.data', "Retrieved Data (KiB)") },
@@ -62,10 +69,10 @@ export class SpecspliceDiagramBudgetForm extends SpecspliceFormDialog {
 		const grid = dom.append(this.body, dom.$('div.specsplice-form-grid'));
 		this.fields = fieldSpecs.map(({ key, unit, label }) => {
 			const minimum = extension ? 0 : Math.ceil(minimumDiagramExplorationBudget[key] / unit);
-			const available = Number.isFinite(capacity[key]) ? capacity[key] : 0;
-			const maximum = Math.max(0, Math.floor(Math.min(available, maximumDiagramExplorationBudget[key]) / unit));
+			const available = Number.isSafeInteger(capacity[key]) ? Math.max(0, capacity[key]) : 0;
+			const maximum = Math.floor(available / unit);
 			const format = (value: number) => String(Math.max(minimum, Math.min(maximum, Math.floor(value / unit))));
-			const control = this.text(grid, label, format(initial[key]), { required: true, validate: value => validateAmount(value, minimum, maximum) });
+			const control = this.text(grid, label, format(initial[key]), { required: true, validate: value => validateAmount(value, minimum, unit, available) });
 			control.inputMode = 'numeric';
 			return { key, unit, control, format };
 		});

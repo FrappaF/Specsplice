@@ -11,13 +11,14 @@ const mebibyte = 1024 * kibibyte;
 const minuteMs = 60_000;
 
 export const minimumDiagramExplorationBudget = Object.freeze({ maxToolCalls: 1, maxReadBytes: kibibyte, maxDurationMs: 1000, maxModelTurns: 1 });
-export const maximumDiagramExplorationBudget = Object.freeze({ maxToolCalls: 10_000, maxReadBytes: 32 * mebibyte, maxDurationMs: 24 * 60 * minuteMs, maxModelTurns: 100 });
+/** The only upper bound on configured budgets is exact integer representation in the wire format. */
+export const maximumSafeDiagramExplorationBudget = Object.freeze({ maxToolCalls: Number.MAX_SAFE_INTEGER, maxReadBytes: Number.MAX_SAFE_INTEGER, maxDurationMs: Number.MAX_SAFE_INTEGER, maxModelTurns: Number.MAX_SAFE_INTEGER });
 export const defaultProjectDiagramExplorationBudget = Object.freeze({ maxToolCalls: 800, maxReadBytes: 16 * mebibyte, maxDurationMs: 180 * minuteMs, maxModelTurns: 64 });
 
 export const projectDiagramBudgetPresets = Object.freeze({
 	compact: Object.freeze({ maxToolCalls: 400, maxReadBytes: 8 * mebibyte, maxDurationMs: 90 * minuteMs, maxModelTurns: 32 }),
 	standard: defaultProjectDiagramExplorationBudget,
-	large: Object.freeze({ ...maximumDiagramExplorationBudget, maxDurationMs: 360 * minuteMs })
+	large: Object.freeze({ maxToolCalls: 10_000, maxReadBytes: 32 * mebibyte, maxDurationMs: 360 * minuteMs, maxModelTurns: 100 })
 });
 
 export const diagramBudgetExtensionPresets = Object.freeze({
@@ -30,9 +31,9 @@ export const diagramBudgetExtensionPresets = Object.freeze({
 export function isDiagramExplorationBudget(value: unknown): value is DiagramExplorationBudget {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) { return false; }
 	const candidate = value as Record<string, unknown>;
-	return (Object.keys(maximumDiagramExplorationBudget) as (keyof DiagramExplorationBudget)[]).every(key => {
+	return (Object.keys(maximumSafeDiagramExplorationBudget) as (keyof DiagramExplorationBudget)[]).every(key => {
 		const amount = candidate[key];
-		return typeof amount === 'number' && Number.isSafeInteger(amount) && amount >= minimumDiagramExplorationBudget[key] && amount <= maximumDiagramExplorationBudget[key];
+		return typeof amount === 'number' && Number.isSafeInteger(amount) && amount >= minimumDiagramExplorationBudget[key];
 	});
 }
 
@@ -45,9 +46,9 @@ export function getProjectDiagramExplorationBudget(value: unknown): DiagramExplo
 /** Return the maximum increment in each dimension at the observed session state. */
 export function getDiagramBudgetExtensionCapacity(budget: DiagramExplorationBudget, usage: { toolCalls: number; readBytes: number; modelTurns: readonly string[] }, remainingMs: number): DiagramExplorationBudget {
 	return {
-		maxToolCalls: Math.max(0, maximumDiagramExplorationBudget.maxToolCalls - Math.max(budget.maxToolCalls, usage.toolCalls)),
-		maxReadBytes: Math.max(0, maximumDiagramExplorationBudget.maxReadBytes - Math.max(budget.maxReadBytes, usage.readBytes)),
-		maxDurationMs: Math.max(0, maximumDiagramExplorationBudget.maxDurationMs - Math.max(0, remainingMs)),
-		maxModelTurns: Math.max(0, maximumDiagramExplorationBudget.maxModelTurns - Math.max(budget.maxModelTurns, usage.modelTurns.length))
+		maxToolCalls: Math.max(0, maximumSafeDiagramExplorationBudget.maxToolCalls - Math.max(budget.maxToolCalls, usage.toolCalls)),
+		maxReadBytes: Math.max(0, maximumSafeDiagramExplorationBudget.maxReadBytes - Math.max(budget.maxReadBytes, usage.readBytes)),
+		maxDurationMs: Math.max(0, maximumSafeDiagramExplorationBudget.maxDurationMs - Math.max(0, remainingMs)),
+		maxModelTurns: Math.max(0, maximumSafeDiagramExplorationBudget.maxModelTurns - Math.max(budget.maxModelTurns, usage.modelTurns.length))
 	};
 }

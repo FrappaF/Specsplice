@@ -15,7 +15,7 @@ const { executeDiagramExploration, readExplorationSession } = await import('../d
 const { active } = await import('../../runtime/projectStore.ts');
 const { contentHash } = await import('../../runtime/sourceChanges.ts');
 const { canonicalJson } = await import('../../../src/vs/workbench/contrib/specsplice/common/modelSerialization.ts');
-const { maximumDiagramExplorationBudget } = await import('../../../src/vs/workbench/contrib/specsplice/common/diagramExplorationBudget.ts');
+const { maximumSafeDiagramExplorationBudget } = await import('../../../src/vs/workbench/contrib/specsplice/common/diagramExplorationBudget.ts');
 const { emptyFoundation } = await import('../../../src/vs/workbench/contrib/specsplice/common/modelFoundation.ts');
 
 const baselineViewIds = ['architecture.containers', 'architecture.components'];
@@ -395,10 +395,13 @@ test('feature generation cannot advance a structure-only shared plan to audit wi
 test('a resumed provider checkpoint can consume the last call of a large exploration budget', async t => {
 	const f = await featureFixture(t);
 	const session = await readExplorationSession(f.root, f.opened.sessionId);
-	session.budget.maxToolCalls = maximumDiagramExplorationBudget.maxToolCalls;
+	session.budget.maxToolCalls = maximumSafeDiagramExplorationBudget.maxToolCalls;
+	session.budget.maxReadBytes = 128 * 1024 * 1024;
 	session.usage.toolCalls = session.budget.maxToolCalls - 1;
+	session.usage.readBytes = 64 * 1024 * 1024;
 	await writeFile(join(f.root, '.ordito', 'exploration', session.id + '.json'), JSON.stringify(session));
 	const call = (toolCalls: number) => f.request({ action: 'tool', tool: 'specsplice_project_inspect', arguments: {}, turnId: 'resumed', checkpoint: { phase: 'discovery', toolCalls, readBytes: session.usage.readBytes } });
+	await assert.rejects(call(Number.MAX_SAFE_INTEGER + 1), /invalidExplorationRequest/);
 	const last = await call(session.usage.toolCalls);
 	assert.deepEqual(last.diagnostics, []);
 	assert.equal((await call(session.budget.maxToolCalls)).diagnostics[0].code, 'sessionBudgetExhausted');
