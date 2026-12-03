@@ -39,6 +39,8 @@ export const snapshotModelName = 'model.ordito.json';
 const legacySnapshotModelName = 'model.ade.json';
 const maxArtifactBytes = 64 * 1024 * 1024;
 const maxIndexBytes = 256 * 1024 * 1024;
+const maxCachedExplorationSnapshotBytes = 16 * 1024 * 1024;
+let explorationSnapshotCache: { key: string; snapshot: ImportSnapshot } | undefined;
 
 /** Source indexes grow with evidence occurrences; editable models retain their smaller bound. */
 function artifactByteLimit(name: string): number {
@@ -108,7 +110,7 @@ async function readSnapshotModel(directory: string): Promise<{ name: string; con
 }
 
 /** The completion marker detects interrupted and mixed generated artifacts. The model stays editable. */
-export async function readSnapshot(directory: string): Promise<ImportSnapshot> {
+async function loadSnapshot(directory: string, cache: boolean): Promise<ImportSnapshot> {
 	directory = await realpath(directory);
 	const [markerText, stateText, indexText, modelArtifact] = await Promise.all([
 		readArtifact(directory, 'snapshot.json'), readArtifact(directory, 'import-state.json'), readArtifact(directory, 'code-index.json'), readSnapshotModel(directory)
@@ -117,9 +119,6 @@ export async function readSnapshot(directory: string): Promise<ImportSnapshot> {
 	const artifacts = [markerText, stateText, indexText, modelText];
 	const marker: unknown = JSON.parse(markerText);
 	if (!validateMarker(marker) || marker.state !== hash(stateText) || marker.index !== hash(indexText)) { throw new Error('Incomplete or inconsistent import snapshot'); }
-	const state: unknown = JSON.parse(stateText);
-	validateImportState(state);
-	const model = readSemanticModel(JSON.parse(modelText));
 	let commonText: string | undefined;
 	if (marker.common) {
 		const path = join(directory, 'common-model.json');
@@ -127,16 +126,30 @@ export async function readSnapshot(directory: string): Promise<ImportSnapshot> {
 		commonText = await readFile(path, 'utf8');
 		if (hash(commonText) !== marker.common) { throw new Error('Common model differs from its completion marker'); }
 	}
-	const commonModel = commonText ? readSemanticModel(JSON.parse(commonText)) : structuredClone(state.model);
-	if (commonModel.id !== state.projectId) { throw new Error('Common model belongs to a different project'); }
 	let sourcesText: string | undefined;
-	let commonSources: ImportSnapshot['commonSources'] = {};
 	if (marker.sources) {
 		const path = join(directory, 'common-code.json');
 		if ((await stat(path)).size > maxArtifactBytes) { throw new Error('Common code exceeds 64 MiB'); }
 		sourcesText = await readFile(path, 'utf8');
+		if (hash(sourcesText) !== marker.sources) { throw new Error('Common code differs from its sealed baseline'); }
+	}
+	if (commonText) { artifacts.push(commonText); }
+	if (sourcesText) { artifacts.push(sourcesText); }
+	// Always read and hash every current artifact before reusing validated data. In particular, the
+	// editable model and common baselines may change without the source revision changing.
+	const cacheKey = cache && artifacts.reduce((bytes, artifact) => bytes + Buffer.byteLength(artifact), 0) <= maxCachedExplorationSnapshotBytes
+		? JSON.stringify([directory, modelArtifact.name, hash(markerText), marker.state, marker.index, hash(modelText), marker.common, marker.sources]) : undefined;
+	if (cacheKey && explorationSnapshotCache?.key === cacheKey) { return structuredClone(explorationSnapshotCache.snapshot); }
+	if (cache) { explorationSnapshotCache = undefined; }
+	const state: unknown = JSON.parse(stateText);
+	validateImportState(state);
+	const model = readSemanticModel(JSON.parse(modelText));
+	const commonModel = commonText ? readSemanticModel(JSON.parse(commonText)) : structuredClone(state.model);
+	if (commonModel.id !== state.projectId) { throw new Error('Common model belongs to a different project'); }
+	let commonSources: ImportSnapshot['commonSources'] = {};
+	if (sourcesText !== undefined) {
 		const sources: unknown = JSON.parse(sourcesText);
-		if (hash(sourcesText) !== marker.sources || !validateSources(sources) || Object.entries(sources).some(([file, source]) => !isDisclosableSource(file) || hash(source.content) !== source.revision)) { throw new Error('Common code differs from its sealed baseline'); }
+		if (!validateSources(sources) || Object.entries(sources).some(([file, source]) => !isDisclosableSource(file) || hash(source.content) !== source.revision)) { throw new Error('Common code differs from its sealed baseline'); }
 		commonSources = sources;
 	}
 	if (model.id !== state.projectId) { throw new Error('Snapshot model belongs to a different project'); }
@@ -144,9 +157,16 @@ export async function readSnapshot(directory: string): Promise<ImportSnapshot> {
 	if (JSON.stringify(JSON.parse(indexText)) !== JSON.stringify(index)) { throw new Error('Snapshot index differs from its baseline'); }
 	// Preserve the existing byte seal without constructing one escaped string for the whole snapshot.
 	const inputHash = createHash('sha256').update('[');
-	for (const [index, artifact] of [...artifacts, ...(commonText ? [commonText] : []), ...(sourcesText ? [sourcesText] : [])].entries()) { inputHash.update(index ? ',' : '').update(JSON.stringify(artifact)); }
-	return { state, model, commonModel, commonSources, inputHash: inputHash.update(']').digest('hex'), directory, modelFile: join(directory, modelArtifact.name) };
+	for (const [index, artifact] of artifacts.entries()) { inputHash.update(index ? ',' : '').update(JSON.stringify(artifact)); }
+	const snapshot = { state, model, commonModel, commonSources, inputHash: inputHash.update(']').digest('hex'), directory, modelFile: join(directory, modelArtifact.name) };
+	if (cacheKey) { explorationSnapshotCache = { key: cacheKey, snapshot: structuredClone(snapshot) }; }
+	return snapshot;
 }
+
+export async function readSnapshot(directory: string): Promise<ImportSnapshot> { return loadSnapshot(directory, false); }
+
+/** Reuse validation for repeated exploration reads of exactly the same bounded artifacts. */
+export async function readExplorationSnapshot(directory: string): Promise<ImportSnapshot> { return loadSnapshot(directory, true); }
 
 /** Writes a new recoverable version and marks it complete only after freshness checks pass. */
 export async function writeSnapshot(destination: string, state: CodeImport, model: SemanticModel, report?: SyncReport, previous?: ImportSnapshot, signal?: AbortSignal, managed = false): Promise<string> {

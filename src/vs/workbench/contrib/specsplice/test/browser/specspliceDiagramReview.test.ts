@@ -2,6 +2,7 @@ import assert from 'assert';
 import * as dom from '../../../../../base/browser/dom.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { SpecspliceControls } from '../../browser/specspliceControls.js';
+import { SpecspliceCodebaseExploration } from '../../browser/specspliceCodebaseExploration.js';
 import { ISpecspliceAiService, type SpecspliceDiagramLiveProgress, type SpecspliceDiagramReview } from '../../browser/specspliceAiService.js';
 import { renderSpecspliceDiagramReview } from '../../browser/specspliceDiagramReview.js';
 import { SpecspliceEditor } from '../../browser/specspliceEditor.js';
@@ -124,6 +125,9 @@ suite('Specsplice imported diagram review', () => {
 		ai.diagramLiveProgress = { ...ai.diagramLiveProgress, retryReason: 'incomplete' };
 		draw();
 		assert.ok(journey().querySelector('.specsplice-explore-live')?.textContent?.includes('Continuing the unfinished step from its saved progress.'));
+		ai.diagramLiveProgress = { ...ai.diagramLiveProgress, state: 'waitingForProjectLock', activeTool: undefined };
+		draw();
+		assert.match(journey().querySelector('.specsplice-explore-live')?.textContent ?? '', /Waiting for the project lock to be released · Saved progress is retained/);
 		button('Stop Generation').click();
 		ai.diagramLiveProgress = { ...ai.diagramLiveProgress, state: 'stopping', activeTool: undefined };
 		draw();
@@ -188,6 +192,49 @@ suite('Specsplice imported diagram review', () => {
 		f.render();
 		assert.deepStrictEqual([...root.querySelectorAll('.specsplice-review-feature')].map(section => [section.querySelector('h3')?.textContent, section.querySelector('figcaption')?.textContent]), [['Checkout', 'Overview'], ['Returns', 'Returns']]);
 		assert.ok(root.textContent?.includes('Returns · Refund settlement is outside the imported source.'));
+	});
+
+	test('C4 coverage corrections are separate from diagram drafts and redundant tasks leave the plan but retain history', () => {
+		const exploration: CodeDiagramExploration = {
+			sessionId: 'session', model: 'test', workflow: 'project', phase: 'diagrams', nextTaskId: 'repair-containers',
+			featureCatalog: { revision: 'catalog', features: [] }, featurePlans: [{ gaps: [] }],
+			plan: { revision: 'plan', items: [
+				{ id: 'containers', name: 'Containers', viewKind: 'c4Container', intent: 'Boundaries', rationale: 'Show runtimes', dependsOn: [] },
+				{ id: 'components', name: 'Components', viewKind: 'c4Component', intent: 'Internals', rationale: 'Show responsibilities', dependsOn: ['containers'] },
+				{ id: 'repair-containers', name: 'Containers', viewKind: 'c4Container', intent: 'Correct scope', rationale: 'Mandatory coverage', dependsOn: [], requiredC4: true, requiredC4ViewId: 'container-view' },
+				{ id: 'repair-components', name: 'Components', viewKind: 'c4Component', intent: 'Correct ownership', rationale: 'Mandatory coverage', dependsOn: [], requiredC4: true, requiredC4ViewId: 'component-view' }
+			] },
+			tasks: [
+				{ id: 'containers', status: 'ready', intent: 'Boundaries', gaps: [], proposalId: 'containers-draft' },
+				{ id: 'components', status: 'ready', intent: 'Internals', gaps: [], proposalId: 'components-draft' },
+				{ id: 'repair-containers', status: 'running', intent: 'Correct scope', gaps: [] },
+				{ id: 'repair-components', status: 'cancelled', intent: 'Correct ownership', gaps: ['mandatoryC4CoverageSatisfiedOrSubjectOutOfScope'] }
+			],
+			proposals: [
+				{ id: 'containers-draft', status: 'ready', diagnostics: [], views: [{ id: 'container-view', name: 'Containers', kind: 'c4Container', nodes: [], relationIds: [] }] },
+				{ id: 'components-draft', status: 'ready', diagnostics: [], views: [{ id: 'component-view', name: 'Components', kind: 'c4Component', nodes: [], relationIds: [] }] }
+			],
+			budget: { maxToolCalls: 80, maxReadBytes: 1048576, maxDurationMs: 1800000, maxModelTurns: 8 },
+			usage: { toolCalls: 1, readBytes: 100, modelTurns: [], turnsObservable: false, inputTokens: null, outputTokens: null }
+		};
+		const ai = Object.assign(new (mock<ISpecspliceAiService>())(), { busy: false, generatingDiagrams: false });
+		const code = Object.assign(new (mock<ISpecspliceCodeService>())(), { busy: false });
+		const controls = store.add(new SpecspliceControls());
+		const renderer = new SpecspliceCodebaseExploration(controls, ai, code);
+		const draw = () => controls.render(root, () => { dom.clearNode(root); renderer.render(root, exploration, false); });
+		draw();
+		const plan = root.querySelector('.specsplice-explore-details')!;
+		assert.equal(plan.querySelector('.specsplice-explore-detail-meta')?.textContent, '0 features · 2/2 drafts · 0/1 coverage tasks');
+		const sections = [...plan.querySelectorAll('.specsplice-explore-plan-group')];
+		assert.deepStrictEqual(sections.map(section => [section.querySelector('h3')?.textContent, [...section.querySelectorAll('.specsplice-explore-view > span:not([aria-hidden]):not(.specsplice-explore-tag)')].map(name => name.textContent)]), [['System Overview', ['Containers', 'Components']], ['C4 Coverage Repairs', ['Containers']]]);
+		assert.ok(sections[1].textContent?.includes('Updates an existing diagram.') && sections[1].textContent.includes('1 redundant coverage task is no longer needed.'));
+		assert.ok(root.textContent?.includes('Correct ownership') && root.textContent.includes('mandatoryC4CoverageSatisfiedOrSubjectOutOfScope'));
+		exploration.phase = 'review';
+		exploration.nextTaskId = undefined;
+		exploration.tasks[2].status = 'ready'; exploration.tasks[2].proposalId = 'repair-draft';
+		exploration.proposals.push({ ...exploration.proposals[0], id: 'repair-draft' });
+		draw();
+		assert.ok(root.textContent?.includes('2 diagram drafts to review before applying.'));
 	});
 
 	test('the independent audit report shows the corrections and their source before applying', () => {

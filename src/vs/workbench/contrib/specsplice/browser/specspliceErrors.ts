@@ -124,6 +124,9 @@ export function describeSpecspliceError(error: unknown, context: SpecspliceError
 	const code = typeof properties?.code === 'string' ? properties.code : '';
 	const result = error instanceof FileOperationError ? error.fileOperationResult : undefined;
 	const info = (cause: string, resolution: string): SpecspliceErrorInfo => ({ title, cause, resolution, details: message || undefined });
+	if (code === 'ELOCKED' || /Lock file is already being held|another Specsplice operation still holds the project lock/i.test(message)) {
+		return info(localize('specsplice.error.projectLock.cause', "Another Specsplice operation still holds this project's lock."), localize('specsplice.error.projectLock.fix', "Wait for the other operation to finish or stop it through Specsplice. Saved progress is retained. For diagram generation, choose Continue Generation afterward without restarting the draft set."));
+	}
 	if (['EACCES', 'EPERM', 'EROFS', 'NoPermissions'].includes(code) || result === FileOperationResult.FILE_PERMISSION_DENIED || result === FileOperationResult.FILE_WRITE_LOCKED || /\b(?:EACCES|EPERM|permission denied|read.only file|write.locked)\b/i.test(message)) {
 		return info(localize('specsplice.error.permission.cause', "The file or folder cannot be accessed with the current permissions, or is locked."), localize('specsplice.error.permission.fix', "Check the file and folder permissions and release any file lock. You can save a copy in a writable folder."));
 	}
@@ -206,7 +209,7 @@ export function describeSpecspliceError(error: unknown, context: SpecspliceError
 		return info(localize('specsplice.error.network.cause', "The remote service could not be reached or the connection was interrupted."), localize('specsplice.error.network.fix', "Check your network connection and any proxy settings, then retry the request."));
 	}
 	if (/sessionBudgetIncreaseExceedsLimit/i.test(message)) {
-		return info(localize('specsplice.error.budgetIncrease.cause', "The requested increase is larger than the remaining capacity for this exploration."), localize('specsplice.error.budgetIncrease.fix', "Open Add Exploration Budget again to see the available amounts."));
+		return info(localize('specsplice.error.budgetIncrease.cause', "The increased budget would exceed the largest number that can be represented exactly."), localize('specsplice.error.budgetIncrease.fix', "Open Add Exploration Budget again and enter a smaller increase. Your existing budget and drafts are retained."));
 	}
 	if (/request budget allows no AI calls|(?:context|request|session|input|byte|call|preparation).*(?:exceeds|exhausted|budget)|invalidSessionBudget|sessionStorageLimit/i.test(message)) {
 		return info(localize('specsplice.error.budget.cause', "The request exceeds a configured size, time or AI request limit, or the configured budget is invalid."), localize('specsplice.error.budget.fix', "Narrow the selected scope or review the request budget in AI Settings, then prepare the request again."));

@@ -73,8 +73,138 @@ test('mandatory C4 tasks retain stable IDs and existing feature-view names witho
 	const item = state.plan.items.at(-1)!;
 	assert.equal(item.id, 'required-c4-' + contentHash('c4Component:container.store'));
 	assert.equal(item.name, 'Existing Store Detail');
+	assert.equal(item.requiredC4ViewId, 'store-feature');
 	assert.match(item.intent, /store-feature/);
 	assert.deepEqual(state.tasks.filter(task => task.id === item.id).length, 1);
+});
+
+test('an existing container diagram is repaired rather than duplicated when governed scope is missing', () => {
+	const { model, state } = fixture();
+	model.views.push({ id: 'store', name: 'Store Components', kind: 'c4Component', subjectId: 'container.store', contextIds: [], nodes: [{ elementId: 'container.store', x: 0, y: 0 }, { elementId: 'component.stock', x: 260, y: 0 }], relationIds: [] });
+	assert.deepEqual(getMandatoryC4Coverage(model), []);
+	const system = model.semantics.elements.find(element => element.id === 'system.shop')!;
+	delete system.scope;
+	const originalOwnership = model.foundation.ownership;
+	model.foundation.ownership = originalOwnership.filter(entry => entry.ownerId !== system.id);
+	const incompleteModel = structuredClone(model);
+	assert.equal(scheduleMandatoryC4Diagrams(model, state), true);
+	const required = state.plan.items.filter(item => item.requiredC4);
+	assert.deepEqual(required.map(item => [item.name, item.requiredC4SubjectId, item.requiredC4ViewId]), [
+		['Shop Containers', undefined, 'c4.l2'],
+		['API Components', 'container.api', 'c4.l3'],
+		['Store Components', 'container.store', 'store']
+	]);
+	assert.match(required[0].intent, /Existing candidate system ID: system\.shop/);
+	assert.match(required[0].intent, /Update existing view ID c4\.l2; do not create a duplicate view/);
+	assert.match(required[0].intent, /Save a new proposal for this task/);
+	assert.match(required[0].intent, /mandatoryC4ArchitectureMissing/);
+	assert.deepEqual(model, incompleteModel);
+	const before = structuredClone(state);
+	assert.equal(scheduleMandatoryC4Diagrams(model, state), false);
+	assert.deepEqual(state, before);
+
+	// Fixing the shared scope and ownership resolves both component architecture gaps without redoing their diagrams.
+	const repair = state.tasks.find(task => task.id === required[0].id)!;
+	repair.status = 'ready';
+	repair.proposalId = 'governed-scope-repair';
+	repair.previewedProposalId = repair.proposalId;
+	system.scope = 'governed';
+	model.foundation.ownership = originalOwnership;
+	assert.deepEqual(getMandatoryC4Coverage(model), []);
+	assert.equal(scheduleMandatoryC4Diagrams(model, state), true);
+	assert.deepEqual(state.plan.items.map(item => item.id), before.plan.items.map(item => item.id));
+	assert.deepEqual(state.tasks.slice(-3).map(task => [task.status, task.gaps]), [
+		['ready', []],
+		['cancelled', ['mandatoryC4CoverageSatisfiedOrSubjectOutOfScope']],
+		['cancelled', ['mandatoryC4CoverageSatisfiedOrSubjectOutOfScope']]
+	]);
+	assert.deepEqual(diagramFeatureStage(state.featureCatalog, state.featurePlans, state.plan, state.tasks), { phase: 'review' });
+});
+
+test('legacy unassigned architecture repair adopts the canonical title and target without changing its checkpoint ID', () => {
+	const { model, state } = fixture();
+	delete model.semantics.elements.find(element => element.id === 'system.shop')!.scope;
+	scheduleMandatoryC4Diagrams(model, state);
+	const item = state.plan.items.find(item => item.requiredC4 && item.viewKind === 'c4Container')!;
+	const task = state.tasks.find(task => task.id === item.id)!;
+	// A paused v0.3.1 run used a fallback name and had no canonical view target.
+	item.name = model.name + ' Containers';
+	item.intent = task.intent = 'Discover the governed system.';
+	delete item.requiredC4ViewId;
+	task.status = 'running';
+	const taskIds = state.tasks.map(task => task.id);
+	assert.equal(scheduleMandatoryC4Diagrams(model, state), true);
+	const recovered = state.plan.items.find(entry => entry.id === item.id)!;
+	assert.deepEqual([recovered.id, recovered.name, recovered.requiredC4ViewId, task.status, task.proposalId], [item.id, 'Shop Containers', 'c4.l2', 'running', undefined]);
+	assert.deepEqual(state.tasks.map(task => task.id), taskIds);
+	assert.equal(task.intent, recovered.intent);
+	assert.equal(state.plan.revision, contentHash(canonicalJson(state.plan.items)));
+});
+
+test('an assigned legacy repair keeps its prior name and target contract', () => {
+	const { model, state } = fixture();
+	delete model.semantics.elements.find(element => element.id === 'system.shop')!.scope;
+	scheduleMandatoryC4Diagrams(model, state);
+	const item = state.plan.items.find(item => item.requiredC4 && item.viewKind === 'c4Container')!;
+	const task = state.tasks.find(task => task.id === item.id)!;
+	item.name = model.name + ' Containers';
+	item.intent = task.intent = 'Discover the governed system.';
+	delete item.requiredC4ViewId;
+	task.status = 'running';
+	task.proposalId = 'existing-legacy-repair';
+	task.previewedProposalId = task.proposalId;
+	assert.equal(scheduleMandatoryC4Diagrams(model, state), true);
+	const preserved = state.plan.items.find(entry => entry.id === item.id)!;
+	assert.deepEqual([preserved.name, preserved.requiredC4ViewId, task.proposalId, task.previewedProposalId], [item.name, undefined, task.proposalId, task.proposalId]);
+	assert.match(preserved.intent, /Existing matching view IDs: \["c4\.l2"\]/);
+});
+
+test('missing subject bindings use only an unambiguous existing C4 view', () => {
+	const { model, state } = fixture();
+	const view = model.views.find(view => view.id === 'c4.l2')!;
+	delete view.subjectId;
+	assert.equal(scheduleMandatoryC4Diagrams(model, state), true);
+	const item = state.plan.items.find(item => item.requiredC4 && item.viewKind === 'c4Container')!;
+	assert.deepEqual([item.requiredC4SubjectId, item.requiredC4ViewId, item.name], ['system.shop', 'c4.l2', 'Shop Containers']);
+});
+
+test('a sole unbound container view can be retained before the system is discovered', () => {
+	const { model, state } = fixture();
+	model.semantics.elements = model.semantics.elements.filter(element => element.id !== 'system.shop');
+	model.foundation.ownership = model.foundation.ownership.filter(entry => entry.ownerId !== 'system.shop');
+	const view = model.views.find(view => view.id === 'c4.l2')!;
+	delete view.subjectId;
+	view.nodes = view.nodes.filter(node => node.elementId !== 'system.shop');
+	assert.equal(scheduleMandatoryC4Diagrams(model, state), true);
+	const item = state.plan.items.find(item => item.requiredC4 && item.viewKind === 'c4Container')!;
+	assert.deepEqual([item.requiredC4SubjectId, item.requiredC4ViewId, item.name], [undefined, 'c4.l2', 'Shop Containers']);
+	assert.match(item.intent, /discover the governed software system from source evidence/);
+	assert.doesNotMatch(item.intent, /Existing candidate system ID/);
+});
+
+test('a sole unbound container view is not repurposed if its containers belong to an external system', () => {
+	const { model, state } = fixture();
+	delete model.semantics.elements.find(element => element.id === 'system.shop')!.scope;
+	for (const entry of model.foundation.ownership.filter(entry => entry.ownerId === 'system.shop')) { entry.ownerId = 'system.payments'; }
+	const view = model.views.find(view => view.id === 'c4.l2')!;
+	delete view.subjectId;
+	view.nodes = view.nodes.filter(node => node.elementId !== 'system.shop');
+	assert.equal(scheduleMandatoryC4Diagrams(model, state), true);
+	const item = state.plan.items.find(item => item.requiredC4 && item.viewKind === 'c4Container')!;
+	assert.deepEqual([item.requiredC4ViewId, item.name], [undefined, model.name + ' Containers']);
+});
+
+test('architecture discovery does not commandeer ambiguous or external C4 views', () => {
+	for (const otherScope of [undefined, 'external'] as const) {
+		const { model, state } = fixture();
+		delete model.semantics.elements.find(element => element.id === 'system.shop')!.scope;
+		const other = model.semantics.elements.find(element => element.id === 'system.payments')!;
+		if (!otherScope) { delete other.scope; }
+		model.views.push({ id: 'payments', name: 'Payments Containers', kind: 'c4Container', subjectId: other.id, contextIds: [], nodes: [{ elementId: other.id, x: 0, y: 0 }], relationIds: [] });
+		assert.equal(scheduleMandatoryC4Diagrams(model, state), true);
+		const item = state.plan.items.find(item => item.requiredC4 && item.viewKind === 'c4Container')!;
+		assert.deepEqual([item.requiredC4ViewId, item.name], otherScope ? ['c4.l2', 'Shop Containers'] : [undefined, model.name + ' Containers']);
+	}
 });
 
 test('mandatory C4 tasks append corrections for ready or applied work without replacing earlier proposals', () => {

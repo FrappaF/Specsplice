@@ -8,7 +8,7 @@ import { contentHash } from '../runtime/sourceChanges.ts';
 export interface DiagramFeature { id: string; name: string; description: string; evidenceIds: string[]; dependsOn: string[]; elementId?: string }
 export interface DiagramFeatureCatalog { revision: string; features: DiagramFeature[] }
 export interface DiagramFeaturePlan { featureId?: string; gaps: string[] }
-export interface DiagramPlanItem { id: string; name: string; viewKind: ModelView['kind']; intent: string; rationale: string; parentId?: string; dependsOn: string[]; featureId?: string; requiredC4?: true; requiredC4SubjectId?: string }
+export interface DiagramPlanItem { id: string; name: string; viewKind: ModelView['kind']; intent: string; rationale: string; parentId?: string; dependsOn: string[]; featureId?: string; requiredC4?: true; requiredC4SubjectId?: string; requiredC4ViewId?: string }
 export interface DiagramPlan { revision: string; items: DiagramPlanItem[] }
 export interface DiagramProjectTask { id: string; status: string; proposalId?: string; gaps: string[] }
 
@@ -58,6 +58,34 @@ interface MandatoryC4ScheduleState {
 	proposals?: DiagramProposal[];
 }
 
+/** Recover a prior C4 view when a missing governed scope or subject binding prevents an exact coverage match. */
+function mandatoryC4RepairViews(model: SemanticModelV4, viewKind: 'c4Container' | 'c4Component', subjectId: string | undefined, nonGovernedContainerIds: ReadonlySet<string>): { views: ModelView[]; candidateSubjectId?: string } {
+	const views = model.views.filter(view => view.kind === viewKind).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+	const exact = subjectId ? views.filter(view => view.subjectId === subjectId) : [];
+	if (exact.length) { return { views: exact }; }
+	const eligible = new Set(model.semantics.elements.filter(element => viewKind === 'c4Container' ? element.kind === 'system' && element.scope !== 'external' : element.kind === 'container').map(element => element.id));
+	const candidates = views.flatMap(view => {
+		// Never rebind a view explicitly scoped to a different system or container.
+		if (subjectId && view.subjectId) { return []; }
+		const possible = view.subjectId ? [view.subjectId].filter(id => eligible.has(id)) : view.nodes.map(node => node.elementId).filter(id => eligible.has(id) && !view.contextIds?.includes(id));
+		return possible.length === 1 && (!subjectId || possible[0] === subjectId) ? [{ view, subjectId: possible[0] }] : [];
+	});
+	// A sole shared, unbound container view with runtime nodes can be repaired in place even
+	// before the software system itself has been identified. Do not infer any system identity.
+	if (!subjectId && viewKind === 'c4Container' && !candidates.length && views.length === 1) {
+		const view = views[0];
+		const inside = model.semantics.elements.filter(element => view.nodes.some(node => node.elementId === element.id) && !view.contextIds?.includes(element.id));
+		const containers = inside.filter(element => element.kind === 'container');
+		if (!view.featureId && !view.subjectId && !inside.some(element => element.kind === 'system') && containers.length && containers.every(element => nonGovernedContainerIds.has(element.id))) { return { views: [view] }; }
+	}
+	// If different subjects are plausible, leave discovery to the source-grounded task.
+	if (new Set(candidates.map(candidate => candidate.subjectId)).size !== 1) { return { views: [] }; }
+	const shared = candidates.filter(candidate => !candidate.view.featureId);
+	const preferred = shared.length ? shared : candidates;
+	if (preferred.length !== 1) { return { views: [] }; }
+	return { views: [preferred[0].view], candidateSubjectId: preferred[0].subjectId };
+}
+
 /** Append source-grounded C4 completion work after all ordinary drafts, preserving replay order and resumable IDs. */
 export function scheduleMandatoryC4Diagrams(model: SemanticModelV4, state: MandatoryC4ScheduleState): boolean {
 	if (!state.plan || state.publication?.status === 'applied' && !projectDrafts(state.proposals ?? []).length) { return false; }
@@ -65,13 +93,15 @@ export function scheduleMandatoryC4Diagrams(model: SemanticModelV4, state: Manda
 	if (ordinary.some(item => !state.tasks.some(task => task.id === item.id && ['ready', 'applied', 'cancelled'].includes(task.status)))) { return false; }
 	if (state.featureWorkflow && (!state.featureCatalog || [undefined, ...state.featureCatalog.features.map(feature => feature.id)].some(featureId => !state.featurePlans?.some(plan => plan.featureId === featureId)))) { return false; }
 	const items = structuredClone(state.plan.items);
-	const groups = Map.groupBy(getMandatoryC4Coverage(model), gap => `${gap.viewKind}:${gap.subjectId ?? 'architecture'}`);
+	const coverage = getMandatoryC4Coverage(model);
+	const groups = Map.groupBy(coverage, gap => `${gap.viewKind}:${gap.subjectId ?? 'architecture'}`);
+	const nonGovernedContainerIds = new Set(coverage.flatMap(gap => gap.code === 'mandatoryC4ArchitectureMissing' && gap.viewKind === 'c4Component' && gap.subjectId ? [gap.subjectId] : []));
 	const needsSuccessor = (task: DiagramProjectTask | undefined): boolean => !!task && (['ready', 'applied'].includes(task.status) || task.status === 'cancelled' && (!!task.proposalId || task.gaps.includes('mandatoryC4CoverageSatisfiedOrSubjectOutOfScope')));
 	let changed = false;
 	for (const [key, gaps] of groups) {
 		const { viewKind, subjectId } = gaps[0];
 		const subject = model.semantics.elements.find(element => element.id === subjectId);
-		const views = model.views.filter(view => view.kind === viewKind && view.subjectId === subjectId).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+		const { views, candidateSubjectId } = mandatoryC4RepairViews(model, viewKind, subjectId, nonGovernedContainerIds);
 		const existing = views.find(view => !view.featureId) ?? views[0];
 		const requiredElementIds = [...new Set([
 			...(subjectId ? [subjectId] : []),
@@ -89,16 +119,25 @@ export function scheduleMandatoryC4Diagrams(model: SemanticModelV4, state: Manda
 			id = 'required-c4-' + contentHash(canonicalJson({ id, proposalId: previous.proposalId ?? null, gaps }));
 			item = items.find(item => item.id === id);
 		}
-		const intent = `Complete the mandatory ${viewKind} diagram. Subject ID: ${subjectId ?? 'not yet established; discover the governed software system from source evidence'}. Required element IDs: ${JSON.stringify(requiredElementIds)}. Existing matching view IDs: ${JSON.stringify(views.map(view => view.id))}. Coverage gaps: ${gaps.map(gap => gap.code).join(', ')}. Reuse an existing matching view and canonical identities. Preserve existing layout, feature ownership and annotations. Include the subject boundary and every known compatible immediate architectural child. Read the actual source to identify missing runtime boundaries or internal responsibilities and declare their architecture ownership with evidence; do not fabricate components or leave a boundary-only diagram. This mandatory work cannot be cancelled or excluded.`;
+		const task = state.tasks.find(task => task.id === id);
+		// An unassigned repair can adopt the canonical view's title and target on resume.
+		// The name and target of a repair with its own saved proposal must remain replayable.
+		const name = task?.proposalId && item ? item.name : existing?.name ?? `${subject?.name ?? model.name} ${viewKind === 'c4Component' ? 'Components' : 'Containers'}`;
+		const targetViewId = task?.proposalId ? item?.requiredC4ViewId : existing?.id;
+		const candidate = candidateSubjectId && !subjectId ? ` Existing candidate system ID: ${candidateSubjectId}; verify its governed scope and ownership from source evidence.` : '';
+		const target = targetViewId ? ` Update existing view ID ${targetViewId}; do not create a duplicate view.` : '';
+		const intent = `Complete the mandatory ${viewKind} diagram. Subject ID: ${subjectId ?? 'not yet established; discover the governed software system from source evidence'}.${candidate} Required element IDs: ${JSON.stringify(requiredElementIds)}. Existing matching view IDs: ${JSON.stringify(views.map(view => view.id))}. Coverage gaps: ${gaps.map(gap => gap.code).join(', ')}.${target} Reuse an existing matching view and canonical identities. Save a new proposal for this task, preview its proposal ID and mark this task ready only with that proposal; supersede only this task's own saved draft, not an earlier task's proposal. Preserve existing layout, feature ownership and annotations. Include the subject boundary and every known compatible immediate architectural child. Read the actual source to identify missing runtime boundaries or internal responsibilities and declare their architecture ownership with evidence; do not fabricate components or leave a boundary-only diagram. This mandatory work cannot be cancelled or excluded.`;
 		if (!item) {
-			item = { id, name: existing?.name ?? `${subject?.name ?? model.name} ${viewKind === 'c4Component' ? 'Components' : 'Containers'}`, viewKind, intent, rationale: 'Mandatory C4 architecture coverage and populated drill-down for every governed container.', dependsOn: [], requiredC4: true, ...(subjectId ? { requiredC4SubjectId: subjectId } : {}) };
+			item = { id, name, viewKind, intent, rationale: 'Mandatory C4 architecture coverage and populated drill-down for every governed container.', dependsOn: [], requiredC4: true, ...(subjectId ? { requiredC4SubjectId: subjectId } : {}), ...(targetViewId ? { requiredC4ViewId: targetViewId } : {}) };
 			items.push(item);
 			changed = true;
-		} else if (item.intent !== intent) {
+		} else if (item.intent !== intent || item.name !== name || item.requiredC4ViewId !== targetViewId) {
+			item.name = name;
 			item.intent = intent;
+			if (targetViewId) { item.requiredC4ViewId = targetViewId; }
+			else { delete item.requiredC4ViewId; }
 			changed = true;
 		}
-		const task = state.tasks.find(task => task.id === id);
 		if (!task) {
 			state.tasks.push({ id, intent, status: 'queued', gaps: [] });
 			changed = true;

@@ -109,6 +109,18 @@ suite('Specsplice error explanations', () => {
 		assert.deepStrictEqual([message.includes('Cause:'), message.includes('How to resolve:'), message.includes('Technical Details: Cannot find or execute Codex.'), message.includes('npm install -g @openai/codex'), message.includes('https://example.test/setup')], [true, true, true, true, true]);
 	});
 
+	test('project lock contention explains how to resume saved diagrams without restarting', () => {
+		for (const details of ['Lock file is already being held', 'Project is busy: another Specsplice operation still holds the project lock. Saved progress is retained.']) {
+			const info = describeSpecspliceError(new Error(details), 'ai');
+			assert.deepStrictEqual(info, {
+				title: 'Could Not Complete the AI Request',
+				cause: 'Another Specsplice operation still holds this project\'s lock.',
+				resolution: 'Wait for the other operation to finish or stop it through Specsplice. Saved progress is retained. For diagram generation, choose Continue Generation afterward without restarting the draft set.',
+				details
+			});
+		}
+	});
+
 	test('gives a recovery path when the native Codex catalog lacks the selected diagram model', () => {
 		const details = 'The Selected Diagram Model Is Not Available in Codex Chat: gpt-6.2-sol. Choose an Available Model and Retry.';
 		const info = describeSpecspliceError(new Error(details), 'ai');

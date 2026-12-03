@@ -110,7 +110,10 @@ async function fakeProvider(Client: typeof McpClient, StdioClientTransport: type
 		assert.equal(inspected.data.exploration.nextTaskId, task.id);
 		const update = (status: 'running' | 'ready') => call<{ checkpointComplete?: boolean }>('specsplice_task_update', { id: task.id, intent: task.intent, status, gaps: [], ...(status === 'ready' ? { proposalId: task.proposalId } : {}) });
 		if (task.resume) {
-			assert.match(input, /"recentValidationFailures":\[\{"tool":"specsplice_task_update","diagnostics":\["plannedProposalNotReady"\]/);
+			const stateMarker = '\nSaved project state (resume this plan; repair its blockers):\n';
+			const context = JSON.parse(input.slice(input.lastIndexOf(stateMarker) + stateMarker.length, input.lastIndexOf(requestMarker))) as { activePlanItem: { id: string }; activeTask: { id: string; status: string; proposalId?: string; previewedProposalId?: string }; recentValidationFailures: { tool: string; diagnostics: string[] }[] };
+			assert.deepEqual([context.activePlanItem.id, context.activeTask.id, context.activeTask.status, context.activeTask.proposalId, context.activeTask.previewedProposalId], [task.id, task.id, 'running', task.proposalId, task.proposalId]);
+			assert.ok(context.recentValidationFailures.some(failure => failure.tool === 'specsplice_task_update' && failure.diagnostics.some(diagnostic => diagnostic.startsWith('plannedProposalNotReady'))));
 			assert.deepEqual([inspected.data.exploration.task.proposalId, inspected.data.exploration.task.previewedProposalId], [task.proposalId, task.proposalId]);
 		} else {
 			const running = await update('running');

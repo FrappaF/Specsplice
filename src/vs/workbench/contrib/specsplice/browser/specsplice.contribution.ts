@@ -35,10 +35,11 @@ import { Extensions as ConfigurationMigrationExtensions, IConfigurationMigration
 import { SpecspliceDiagramLayout } from './specspliceDiagramLayout.js';
 import { IWorkbenchLayoutService, Parts } from '../../../services/layout/browser/layoutService.js';
 import { IConfigurationService, ConfigurationTarget } from '../../../../platform/configuration/common/configuration.js';
+import { AgentHostGitHubAutoAuthenticationEnabledSettingId } from '../../../../platform/agentHost/common/agentService.js';
 import { defaultDiagramCheckpointTimeoutMinutes, maxDiagramCheckpointTimeoutMinutes } from '../common/codeBridge.js';
 import { aiReasoningEffortSetting, cliReasoningEfforts } from '../common/aiReasoningEffort.js';
 import { diagramCheckpointReasoningEffortSetting, diagramCheckpointTimeoutSetting, diagramExplorationBudgetSetting } from '../common/diagramExplorationSettings.js';
-import { defaultProjectDiagramExplorationBudget, maximumDiagramExplorationBudget, minimumDiagramExplorationBudget } from '../common/diagramExplorationBudget.js';
+import { defaultProjectDiagramExplorationBudget, maximumSafeDiagramExplorationBudget, minimumDiagramExplorationBudget } from '../common/diagramExplorationBudget.js';
 import { specspliceMetadataNames } from './specspliceProjectFiles.js';
 
 class SpecspliceCompatibility extends Disposable {
@@ -246,6 +247,7 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 		'workbench.startupEditor': 'specspliceHome',
 		'workbench.welcomePage.experimentalOnboarding': false,
 		'workbench.secondarySideBar.defaultVisibility': 'hidden',
+		[AgentHostGitHubAutoAuthenticationEnabledSettingId]: false,
 		'files.readonlyInclude': Object.fromEntries(specspliceMetadataNames.flatMap(name => [
 			[`**/${name}/reports/**`, true],
 			[`**/${name}/structural/sessions/*/review/**`, true],
@@ -310,10 +312,10 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			additionalProperties: false,
 			required: ['maxToolCalls', 'maxReadBytes', 'maxDurationMs', 'maxModelTurns'],
 			properties: {
-				maxToolCalls: { type: 'integer', minimum: minimumDiagramExplorationBudget.maxToolCalls, maximum: maximumDiagramExplorationBudget.maxToolCalls },
-				maxReadBytes: { type: 'integer', minimum: minimumDiagramExplorationBudget.maxReadBytes, maximum: maximumDiagramExplorationBudget.maxReadBytes },
-				maxDurationMs: { type: 'integer', minimum: minimumDiagramExplorationBudget.maxDurationMs, maximum: maximumDiagramExplorationBudget.maxDurationMs },
-				maxModelTurns: { type: 'integer', minimum: minimumDiagramExplorationBudget.maxModelTurns, maximum: maximumDiagramExplorationBudget.maxModelTurns }
+				maxToolCalls: { type: 'integer', minimum: minimumDiagramExplorationBudget.maxToolCalls, maximum: maximumSafeDiagramExplorationBudget.maxToolCalls },
+				maxReadBytes: { type: 'integer', minimum: minimumDiagramExplorationBudget.maxReadBytes, maximum: maximumSafeDiagramExplorationBudget.maxReadBytes },
+				maxDurationMs: { type: 'integer', minimum: minimumDiagramExplorationBudget.maxDurationMs, maximum: maximumSafeDiagramExplorationBudget.maxDurationMs },
+				maxModelTurns: { type: 'integer', minimum: minimumDiagramExplorationBudget.maxModelTurns, maximum: maximumSafeDiagramExplorationBudget.maxModelTurns }
 			}
 		}
 	}

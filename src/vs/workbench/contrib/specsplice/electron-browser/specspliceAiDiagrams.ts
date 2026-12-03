@@ -58,11 +58,13 @@ interface ExplorationSession {
 function checkpoint(state: CodeDiagramExploration): string {
 	const parts = [state.phase, state.nextFeatureId, state.nextTaskId];
 	if (state.nextFindingId) { parts.push(state.nextFindingId); }
+	if (state.phase === 'audit' && state.auditProgress) { parts.push(state.auditProgress.revision); }
 	return JSON.stringify(parts);
 }
 
-/** Only durable diagram milestones count as progress, not additional reads, retries or tool calls. */
+/** Count durable diagram and audit milestones, not repeated reads, retries or tool calls. */
 function checkpointMilestone(state: CodeDiagramExploration): number {
+	if (state.phase === 'audit') { return state.auditProgress?.milestone ?? 0; }
 	const task = state.tasks.find(entry => entry.id === state.nextTaskId);
 	const draft = task?.proposalId ? state.proposals.find(entry => entry.id === task.proposalId) : undefined;
 	if (draft?.status === 'ready') { return task?.previewedProposalId === draft.id ? 4 : 3; }
@@ -277,12 +279,18 @@ export class SpecspliceAiDiagrams extends Disposable {
 		}
 	}
 
-	private async explorationRequest(request: object, token = CancellationToken.None, failOnDiagnostics = true): Promise<{ sessionId: string; data: CodeDiagramExploration & { reviewFile?: string; images?: { path: string; viewId: string }[]; snapshot?: string; reviewId?: string; proposal?: CodeDiagramExploration['proposals'][number]; mcp?: { command: string; args: string[] } }; diagnostics: { code: string }[] }> {
+	private async explorationRequest(request: object, token = CancellationToken.None, failOnDiagnostics = true, onLockWait?: () => void): Promise<{ sessionId: string; data: CodeDiagramExploration & { reviewFile?: string; images?: { path: string; viewId: string }[]; snapshot?: string; reviewId?: string; proposal?: CodeDiagramExploration['proposals'][number]; mcp?: { command: string; args: string[] } }; diagnostics: { code: string }[] }> {
 		const context = this.code.context;
 		if (!context) { throw new Error(localize('specsplice.explore.importRequired', "Import a Project to Explore Its Architecture.")); }
-		const result = JSON.parse(await this.code.executeReconciliation({ operation: 'exploration', snapshot: context.snapshot, request: JSON.stringify(request) }, token));
-		if (failOnDiagnostics && result.diagnostics?.length) { throw new Error(result.diagnostics.map((entry: { code: string }) => entry.code).join(' · ')); }
-		return result;
+		const requestId = onLockWait ? generateUuid() : undefined;
+		const progress = onLockWait && this.code.onDidAiProgress(event => {
+			if (event.requestId === requestId && event.kind === 'waiting' && event.reason === 'projectLock' && !token.isCancellationRequested) { onLockWait(); }
+		});
+		try {
+			const result = JSON.parse(await this.code.executeReconciliation({ operation: 'exploration', snapshot: context.snapshot, request: JSON.stringify(request), ...(requestId ? { requestId } : {}) }, token));
+			if (failOnDiagnostics && result.diagnostics?.length) { throw new Error(result.diagnostics.map((entry: { code: string }) => entry.code).join(' · ')); }
+			return result;
+		} finally { progress?.dispose(); }
 	}
 
 	private async refreshExploration(live = false, token = CancellationToken.None): Promise<void> {
@@ -346,7 +354,14 @@ export class SpecspliceAiDiagrams extends Disposable {
 			if (!sameContext() || token.isCancellationRequested) { return; }
 			const previous = startFresh ? undefined : this.exploration;
 			const budget = !previous || this._diagramExploration?.workflow !== 'project' ? this.defaultExplorationBudget() : undefined;
-			const result = await this.explorationRequest({ action: 'open', workflow: 'project', featureWorkflow: true, ...(budget ? { budget } : {}), ...(previous ? { sessionId: previous.id } : { model: this.storage.get('ordito.ai.diagramModel.codex', StorageScope.PROFILE) ?? 'chat-selected' }) }, token);
+			const priorStatus = this.host.activityStatus;
+			let lockWaiting = false;
+			const result = await this.explorationRequest({ action: 'open', workflow: 'project', featureWorkflow: true, ...(budget ? { budget } : {}), ...(previous ? { sessionId: previous.id } : { model: this.storage.get('ordito.ai.diagramModel.codex', StorageScope.PROFILE) ?? 'chat-selected' }) }, token, true, () => {
+				if (!sameContext()) { return; }
+				lockWaiting = true;
+				this.host.report(localize('specsplice.explore.openLockWait', "Waiting for the Project Lock · Saved Progress Is Retained"));
+			});
+			if (lockWaiting) { this.host.activityStatus = priorStatus; }
 			if (!sameContext() || token.isCancellationRequested) { return; }
 			opened = this.exploration = { ...previous, ...(!openConversation && initialPrompt ? { goal: initialPrompt } : {}), root, id: result.sessionId, snapshot };
 			this._diagramExploration = result.data; needsBudget = !!result.data.budgetStatus?.exhausted.length; this._diagramProgress = undefined; this.persistExploration();
@@ -409,7 +424,7 @@ export class SpecspliceAiDiagrams extends Disposable {
 		if (event.kind === 'message') {
 			if (event.text && this.recordDiagramActivity(session, { requestId: event.requestId, itemId: event.itemId, kind: 'message', text: event.text })) { this.host.changed(); }
 		} else if (event.kind !== 'tool' && this._diagramLiveProgress?.state !== 'tool') {
-			const state = event.kind === 'thinking' ? 'working' : event.kind;
+			const state = event.kind === 'thinking' ? 'working' : event.kind === 'waiting' && event.reason === 'projectLock' ? 'waitingForProjectLock' : event.kind;
 			if (this.updateDiagramLiveProgress({ state })) { this.host.changed(); }
 		}
 	}
@@ -448,10 +463,13 @@ export class SpecspliceAiDiagrams extends Disposable {
 					session.approvedScope = approvedScope;
 					this.persistExploration();
 				}
-				const opened = await this.explorationRequest({ action: 'open', sessionId: session.id, model }, token);
+				const startedAt = Date.now();
+				this._diagramLiveProgress = { state: 'connecting', startedAt, updatedAt: startedAt };
+				const opened = await this.explorationRequest({ action: 'open', sessionId: session.id, model }, token, true, () => {
+					if (current() && this.updateDiagramLiveProgress({ state: 'waitingForProjectLock' })) { this.host.changed(); }
+				});
 				if (!current() || token.isCancellationRequested) { return; }
 				this._diagramExploration = opened.data;
-				const startedAt = Date.now();
 				this._diagramLiveProgress = { state: 'connecting', startedAt, updatedAt: startedAt };
 				const refresh = liveWatch.add(new ThrottledDelayer<void>(120));
 				const refreshLive = () => {

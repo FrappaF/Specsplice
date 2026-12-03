@@ -1179,6 +1179,65 @@ suite('Specsplice native AI orchestration', () => {
 		assert.deepStrictEqual([states.length, f.chatRequests.length, f.service.diagramExploration?.phase, f.service.diagramExplorationIssue], [0, 5, 'review', undefined]);
 	});
 
+	test('an audit continues through saved inspection milestones across provider turns', async () => {
+		const f = fixture();
+		const auditProgress = { revision: 'audit-revision', milestone: 0, remainingViewIds: ['overview', 'detail'], partialViews: [], sourceInspected: false, reuseInspected: false };
+		f.setFeatureState({ phase: 'audit', auditProgress });
+		const states: Partial<CodeDiagramExploration>[] = [
+			{ phase: 'audit', auditProgress: { ...auditProgress, milestone: 1, sourceInspected: true } },
+			{ phase: 'audit', auditProgress: { ...auditProgress, milestone: 2, sourceInspected: true, partialViews: [{ viewId: 'overview', cursor: 'next-page' }] } },
+			{ phase: 'audit', auditProgress: { ...auditProgress, milestone: 3, sourceInspected: true, remainingViewIds: ['detail'] } },
+			{ phase: 'audit', auditProgress: { ...auditProgress, milestone: 4, sourceInspected: true, remainingViewIds: [] } },
+			{ phase: 'audit', auditProgress: { ...auditProgress, milestone: 5, sourceInspected: true, remainingViewIds: [], reuseInspected: true } },
+			{ phase: 'review' }
+		];
+		f.handleCheckpoint(async () => {
+			assert.equal(f.service.diagramLiveProgress?.retrying, f.chatRequests.length > 1);
+			f.setFeatureState(states.shift()!);
+			return 'Saved the next inspection';
+		});
+		await f.service.buildDiagrams();
+		assert.deepStrictEqual([states.length, f.chatRequests.length, f.service.diagramExploration?.phase, f.service.diagramExplorationIssue], [0, 6, 'review', undefined]);
+	});
+
+	test('an audit with unchanged inspection progress pauses despite additional tool calls', async () => {
+		const f = fixture();
+		const auditProgress = { revision: 'audit-revision', milestone: 2, remainingViewIds: ['detail'], partialViews: [], sourceInspected: true, reuseInspected: false };
+		f.setFeatureState({ phase: 'audit', auditProgress });
+		f.handleCheckpoint(async request => {
+			const calls = f.chatRequests.length;
+			const usage = { ...f.service.diagramExploration!.usage, toolCalls: calls, readBytes: calls * 100 };
+			f.setFeatureState({ phase: 'audit', auditProgress, usage, toolActivity: [{ id: `duplicate-inspection-${calls}`, turnId: request.requestId, tool: 'specsplice_audit_diagram', state: 'complete' }] });
+			return 'Audit incomplete';
+		});
+		await f.service.buildDiagrams();
+		assert.deepStrictEqual([f.chatRequests.length, f.service.diagramExploration?.phase, f.service.diagramExploration?.auditProgress], [2, 'audit', auditProgress]);
+		assert.match(f.service.diagramExplorationIssue!, /AI Provider Returned Without Completing/);
+	});
+
+	test('a new audit revision resets the stalled-attempt baseline', async () => {
+		const f = fixture();
+		const oldAudit = { revision: 'old-revision', milestone: 10, remainingViewIds: [], partialViews: [], sourceInspected: true, reuseInspected: true };
+		const newAudit = { revision: 'new-revision', milestone: 0, remainingViewIds: ['detail'], partialViews: [], sourceInspected: false, reuseInspected: false };
+		f.setFeatureState({ phase: 'audit', auditProgress: oldAudit });
+		const states: Partial<CodeDiagramExploration>[] = [
+			{ phase: 'audit', auditProgress: oldAudit },
+			{ phase: 'audit', auditProgress: newAudit },
+			{ phase: 'audit', auditProgress: { ...newAudit, milestone: 1, sourceInspected: true } },
+			{ phase: 'audit', auditProgress: { ...newAudit, milestone: 2, sourceInspected: true, remainingViewIds: [] } },
+			{ phase: 'review' }
+		];
+		f.handleCheckpoint(async () => {
+			if (f.chatRequests.length === 3) {
+				assert.equal(f.service.diagramLiveProgress?.retrying, false);
+			}
+			f.setFeatureState(states.shift()!);
+			return 'Audit incomplete';
+		});
+		await f.service.buildDiagrams();
+		assert.deepStrictEqual([states.length, f.chatRequests.length, f.service.diagramExploration?.phase, f.service.diagramExplorationIssue], [0, 5, 'review', undefined]);
+	});
+
 	test('a non-advancing checkpoint retries the actual validation failure once and then pauses without losing its draft', async () => {
 		const f = fixture();
 		const checkpoint = { phase: 'diagrams' as const, nextTaskId: 'checkout-structure' };
@@ -1277,8 +1336,12 @@ suite('Specsplice native AI orchestration', () => {
 		try {
 			const startTime = f.service.diagramLiveProgress!.startedAt;
 			assert.equal(f.service.diagramLiveProgress?.state, 'connecting');
-			f.aiProgress.fire({ requestId: 'another-request', kind: 'waiting' });
+			f.aiProgress.fire({ requestId: 'another-request', kind: 'waiting', reason: 'projectLock' });
 			assert.equal(f.service.diagramLiveProgress?.state, 'connecting');
+			f.aiProgress.fire({ requestId, kind: 'waiting', reason: 'projectLock' });
+			assert.equal(f.service.diagramLiveProgress?.state, 'waitingForProjectLock');
+			f.aiProgress.fire({ requestId, kind: 'waiting' });
+			assert.equal(f.service.diagramLiveProgress?.state, 'waiting');
 			f.aiProgress.fire({ requestId, kind: 'thinking' });
 			assert.equal(f.service.diagramLiveProgress?.state, 'working');
 			const receipt = { id: 'inspection', turnId: requestId, tool: 'specsplice_project_inspect' };
@@ -1395,7 +1458,7 @@ suite('Specsplice native AI orchestration', () => {
 		await f.service.configureDefaultDiagramBudget();
 		assert.deepStrictEqual(f.budgetEditors[0], { mode: 'default', budget: defaultProjectBudget });
 		assert.deepStrictEqual(f.configurationEdits, []);
-		const custom = { maxToolCalls: 640, maxReadBytes: 12 * 1024 * 1024, maxDurationMs: 105 * 60_000, maxModelTurns: 48 };
+		const custom = { maxToolCalls: 20_000, maxReadBytes: 64 * 1024 * 1024, maxDurationMs: 48 * 60 * 60_000, maxModelTurns: 200 };
 		f.handleBudgetEditor(async () => custom);
 		await f.service.configureDefaultDiagramBudget();
 		assert.deepStrictEqual(f.configurationEdits, [{ key: diagramExplorationBudgetSetting, value: custom, target: ConfigurationTarget.USER }]);
@@ -1435,7 +1498,7 @@ suite('Specsplice native AI orchestration', () => {
 			await f.service.configureDiagramBudget();
 			assert.deepStrictEqual(f.budgetEditors[0], {
 				mode: 'extension',
-				capacity: { maxToolCalls: 9_600, maxReadBytes: 24 * 1024 * 1024, maxDurationMs: (24 * 60 - 80) * 60_000, maxModelTurns: 68 }
+				capacity: { maxToolCalls: Number.MAX_SAFE_INTEGER - 400, maxReadBytes: Number.MAX_SAFE_INTEGER - 8 * 1024 * 1024, maxDurationMs: Number.MAX_SAFE_INTEGER - 80 * 60_000, maxModelTurns: Number.MAX_SAFE_INTEGER - 32 }
 			});
 			assert.deepStrictEqual(f.explorationBudgetRequests, [{ sessionId: id, budgetIncrease }]);
 			assert.deepStrictEqual(f.service.diagramExploration!.budget, { maxToolCalls: 500, maxReadBytes: 10 * 1024 * 1024, maxDurationMs: 108 * 60_000, maxModelTurns: 40 });
@@ -1449,6 +1512,30 @@ suite('Specsplice native AI orchestration', () => {
 			assert.equal(f.service.diagramExploration!.budgetWindow?.started, window.started);
 			assert.equal(f.service.diagramExploration!.budgetWindow?.remainingMs, window.remainingMs - 60_000);
 			assert.deepStrictEqual(f.configurationEdits, []);
+			assert.deepStrictEqual(f.chatRequests, []);
+		} finally { clock.restore(); }
+	});
+
+	test('an existing exploration can extend budget beyond all former ceilings without losing saved work', async () => {
+		const clock = sinon.useFakeTimers({ now: Date.now() });
+		try {
+			const id = generateUuid(), f = fixture(true, 'codex', 0, { id });
+			const previous = { maxToolCalls: 10_000, maxReadBytes: 32 * 1024 * 1024, maxDurationMs: 24 * 60 * 60_000, maxModelTurns: 100 };
+			const usage = { toolCalls: previous.maxToolCalls, readBytes: previous.maxReadBytes, modelTurns: Array.from({ length: 100 }, (_, index) => String(index)), turnsObservable: true, inputTokens: null, outputTokens: null };
+			f.prepareProjectReview();
+			f.setExplorationBudget(previous);
+			f.setFeatureState({ usage });
+			await f.service.buildDiagrams();
+			const firstIncrease = { maxToolCalls: 0, maxReadBytes: 0, maxDurationMs: 30 * 60_000, maxModelTurns: 200 };
+			f.handleBudgetEditor(async () => firstIncrease);
+			await f.service.configureDiagramBudget();
+			assert.deepStrictEqual(f.service.diagramExploration!.budget, { ...previous, maxDurationMs: previous.maxDurationMs + firstIncrease.maxDurationMs, maxModelTurns: 300 });
+			const secondIncrease = { maxToolCalls: 20_000, maxReadBytes: 64 * 1024 * 1024, maxDurationMs: 48 * 60 * 60_000, maxModelTurns: 250 };
+			f.handleBudgetEditor(async () => secondIncrease);
+			await f.service.configureDiagramBudget();
+			assert.deepStrictEqual(f.service.diagramExploration!.budget, { maxToolCalls: 30_000, maxReadBytes: 96 * 1024 * 1024, maxDurationMs: previous.maxDurationMs + firstIncrease.maxDurationMs + secondIncrease.maxDurationMs, maxModelTurns: 550 });
+			assert.deepStrictEqual(f.explorationBudgetRequests, [{ sessionId: id, budgetIncrease: firstIncrease }, { sessionId: id, budgetIncrease: secondIncrease }]);
+			assert.deepStrictEqual(f.service.diagramExploration!.usage, usage);
 			assert.deepStrictEqual(f.chatRequests, []);
 		} finally { clock.restore(); }
 	});

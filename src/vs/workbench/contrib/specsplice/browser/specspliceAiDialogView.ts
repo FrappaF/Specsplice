@@ -132,7 +132,7 @@ export class SpecspliceAiDialog extends Disposable {
 			specsplice_view_preview: localize('specsplice.ai.progress.preview', "Checking a Diagram Preview…"),
 			specsplice_proposal_discard: localize('specsplice.ai.progress.discard', "Archiving an Obsolete Invalid Draft…")
 		};
-		this.executionStatus.textContent = event.kind === 'connecting' ? localize('specsplice.ai.progress.connect', "Connecting to the Assistant and Project Tools…") : event.kind === 'waiting' ? localize('specsplice.ai.progress.waiting', "The Provider Connection Was Interrupted. Waiting for Its Retry… You Can Close the Assistant to Stop.") : event.kind === 'tool' ? tools[event.tool ?? ''] ?? localize('specsplice.ai.progress.tool', "Updating Project Diagrams…") : localize('specsplice.ai.progress.thinking', "Waiting for the Assistant…");
+		this.executionStatus.textContent = event.kind === 'connecting' ? localize('specsplice.ai.progress.connect', "Connecting to the Assistant and Project Tools…") : event.kind === 'waiting' ? event.reason === 'projectLock' ? localize('specsplice.ai.progress.waitingForProjectLock', "Waiting for the Project Lock to Be Released… Saved Progress Is Retained.") : localize('specsplice.ai.progress.waiting', "The Provider Connection Was Interrupted. Waiting for Its Retry… You Can Close the Assistant to Stop.") : event.kind === 'tool' ? tools[event.tool ?? ''] ?? localize('specsplice.ai.progress.tool', "Updating Project Diagrams…") : localize('specsplice.ai.progress.thinking', "Waiting for the Assistant…");
 	}
 
 	async close(): Promise<void> {

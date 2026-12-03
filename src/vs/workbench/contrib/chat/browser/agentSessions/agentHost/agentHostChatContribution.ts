@@ -12,7 +12,7 @@ import { autorun, observableFromEvent } from '../../../../../../base/common/obse
 import { mark } from '../../../../../../base/common/performance.js';
 import { ThemeIcon } from '../../../../../../base/common/themables.js';
 import { localize } from '../../../../../../nls.js';
-import { affectsAgentHostProviderPreference, getPolicyUnavailableLocalAgentHostProviders, IAgentHostService, protectedResourcesRequireGitHubCopilotSignIn, shouldSurfaceLocalAgentHostProvider, type AgentProvider } from '../../../../../../platform/agentHost/common/agentService.js';
+import { affectsAgentHostProviderPreference, AgentHostGitHubAutoAuthenticationEnabledSettingId, getPolicyUnavailableLocalAgentHostProviders, GITHUB_COPILOT_PROTECTED_RESOURCE, GITHUB_REPO_PROTECTED_RESOURCE, IAgentHostService, protectedResourcesRequireGitHubCopilotSignIn, shouldSurfaceLocalAgentHostProvider, type AgentProvider } from '../../../../../../platform/agentHost/common/agentService.js';
 import { IAgentHostEnablementService } from '../../../../../../platform/agentHost/common/agentHostEnablementService.js';
 import { AGENT_HOST_SCHEME, agentHostAuthority, LOCAL_AGENT_HOST_AUTHORITY } from '../../../../../../platform/agentHost/common/agentHostUri.js';
 import { type ProtectedResourceMetadata } from '../../../../../../platform/agentHost/common/state/protocol/state.js';
@@ -21,6 +21,7 @@ import { type AgentInfo, type RootState } from '../../../../../../platform/agent
 import { CHATGPT_SUBSCRIPTION_MODEL_SOURCE_ID } from '../../../../../../platform/agentHost/common/agentModelSource.js';
 import { IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
 import { IDefaultAccountService } from '../../../../../../platform/defaultAccount/common/defaultAccount.js';
+import { deriveGitHubEndpoints } from '../../../../../../platform/github/common/githubEndpoints.js';
 import { IInstantiationService, ServicesAccessor } from '../../../../../../platform/instantiation/common/instantiation.js';
 import { ILogService } from '../../../../../../platform/log/common/log.js';
 import { Registry } from '../../../../../../platform/registry/common/platform.js';
@@ -52,6 +53,20 @@ import { AICustomizationManagementSection } from '../../../common/aiCustomizatio
 import { readAgentModelCatalogStatus } from '../../../../../../platform/agentHost/common/agentModelCatalogStatus.js';
 
 const LOCAL_AGENT_HOST_SESSION_TYPE_PREFIX = 'agent-host-';
+
+/** Identifies the advertised Copilot and repository resources, including enterprise endpoints. */
+function isGitHubAuthenticationResource(resource: ProtectedResourceMetadata): boolean {
+	if (resource.resource === GITHUB_COPILOT_PROTECTED_RESOURCE.resource || resource.resource === GITHUB_REPO_PROTECTED_RESOURCE.resource) {
+		return true;
+	}
+	return resource.authorization_servers?.some(server => {
+		const endpoints = deriveGitHubEndpoints(server);
+		return server === endpoints.oauthServer && (
+			resource.resource_name === GITHUB_COPILOT_PROTECTED_RESOURCE.resource_name && resource.resource === endpoints.apiBaseUri
+			|| resource.resource_name === GITHUB_REPO_PROTECTED_RESOURCE.resource_name && resource.resource === `${endpoints.apiBaseUri}/repos`
+		);
+	}) === true;
+}
 
 languageModelSourcePresentationRegistry.register({
 	ownerVendor: 'agent-host-codex',
@@ -206,11 +221,12 @@ export class AgentHostContribution extends Disposable implements IWorkbenchContr
 		this._handleRootStateChange(initialRootState);
 
 		this._register(this._configurationService.onDidChangeConfiguration(e => {
-			if (!affectsAgentHostProviderPreference(e, this._isSessionsWindow)) {
-				return;
+			if (affectsAgentHostProviderPreference(e, this._isSessionsWindow)) {
+				const current = this._agentHostService.rootState.value;
+				this._handleRootStateChange(current);
+			} else if (this._isLocalAgentHost && e.affectsConfiguration(AgentHostGitHubAutoAuthenticationEnabledSettingId)) {
+				this._authenticateWithServer(this._getRootAgents()).catch(() => { /* best-effort */ });
 			}
-			const current = this._agentHostService.rootState.value;
-			this._handleRootStateChange(current);
 		}));
 	}
 
@@ -487,6 +503,14 @@ export class AgentHostContribution extends Disposable implements IWorkbenchContr
 		}
 		this._agentHostService.setAuthenticationPending(true);
 		try {
+			// Local projects can opt out of background GitHub credential discovery.
+			// Keep advertised resources intact for explicit operations and credential revocation.
+			if (this._isLocalAgentHost && this._configurationService.getValue<boolean>(AgentHostGitHubAutoAuthenticationEnabledSettingId) === false) {
+				agents = agents.map(agent => ({ ...agent, protectedResources: agent.protectedResources?.filter(resource => !isGitHubAuthenticationResource(resource)) })).filter(agent => agent.protectedResources?.length);
+				if (agents.length === 0) {
+					return;
+				}
+			}
 			const testToken = this._getScenarioAutomationToken();
 			if (testToken !== undefined) {
 				await authenticateAgentProtectedResourcesWithToken(agents, testToken, {

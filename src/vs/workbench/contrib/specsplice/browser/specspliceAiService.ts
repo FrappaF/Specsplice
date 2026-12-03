@@ -18,7 +18,7 @@ export interface SpecspliceDiagramActivity {
 }
 
 export interface SpecspliceDiagramLiveProgress {
-	readonly state: 'connecting' | 'working' | 'tool' | 'waiting' | 'stopping';
+	readonly state: 'connecting' | 'working' | 'tool' | 'waiting' | 'waitingForProjectLock' | 'stopping';
 	readonly startedAt: number;
 	readonly updatedAt: number;
 	readonly retrying?: boolean;

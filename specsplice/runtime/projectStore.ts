@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, lstat, realpath, readdir, readFile, writeFile, rename, rm, chmod } from 'node:fs/promises';
 import { join, basename, dirname } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import lockfile from 'proper-lockfile';
 import { errorCode } from './errors.ts';
 import { projectMetadataPath } from './projectPaths.ts';
@@ -49,10 +50,27 @@ export async function activate(root: string, directory: string): Promise<void> {
 	await atomicJson(join(metadata, 'code-project.json'), { version: 1, active: basename(directory) });
 }
 
-export async function lock<T>(root: string, task: () => Promise<T>): Promise<T> {
+
+/** Wait only at opted-in acquisition boundaries; never replay work or bypass another writer. */
+export async function lock<T>(root: string, task: () => Promise<T>, options: { waitMs?: number; signal?: AbortSignal; onWait?: () => void } = {}): Promise<T> {
+	options.signal?.throwIfAborted();
 	const metadata = dirname(await managed(root));
-	const release = await lockfile.lock(join(metadata, 'code-project.json'), { realpath: false, lockfilePath: join(metadata, 'code-project.lock'), stale: 300_000, update: 10_000, retries: 0 });
-	try { return await task(); } finally { await release(); }
+	const waitMs = options.waitMs ?? 0, deadline = performance.now() + waitMs;
+	let release: () => Promise<void>, waiting = false;
+	while (true) {
+		options.signal?.throwIfAborted();
+		try {
+			release = await lockfile.lock(join(metadata, 'code-project.json'), { realpath: false, lockfilePath: join(metadata, 'code-project.lock'), stale: 300_000, update: 10_000, retries: 0 });
+			break;
+		} catch (error) {
+			if (!waitMs || errorCode(error) !== 'ELOCKED') { throw error; }
+			if (!waiting) { waiting = true; options.onWait?.(); }
+			const remaining = deadline - performance.now();
+			if (remaining <= 0) { throw new Error('Project is busy: another Specsplice operation still holds the project lock. Saved progress is retained. Try Continue Generation after the other operation has finished.', { cause: error }); }
+			await delay(Math.min(500, remaining), undefined, { signal: options.signal });
+		}
+	}
+	try { options.signal?.throwIfAborted(); return await task(); } finally { await release(); }
 }
 
 /** M5/M6 and the structural adapter share the lock and block each other's interrupted publications. */

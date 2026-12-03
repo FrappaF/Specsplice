@@ -45,7 +45,7 @@ target=$(node -p 'process.platform + "-" + process.arch')
 SPECSPLICE_RELEASE_WITHOUT_COPILOT=1 npm run gulp -- "vscode-$target-min"
 ```
 
-The desktop release profile omits the built-in GitHub Copilot extension and SDK. For Specsplice's AI workflows, install and authenticate the official CLI for your provider, then choose **AI Settings → Connect Claude Code or Codex**. [Codex CLI](https://developers.openai.com/codex/cli) · [Claude Code](https://code.claude.com/docs/en/quickstart)
+The desktop release profile omits the built-in GitHub Copilot extension and SDK. For Specsplice's AI workflows, install and authenticate the official CLI for your provider, then choose **AI Settings → Connect Claude Code or Codex**. [Codex CLI](https://developers.openai.com/codex/cli) · [Claude Code](https://code.claude.com/docs/en/quickstart) Specsplice also disables proactive GitHub authentication in the local Agent Host by default (`chat.agentHost.githubAutoAuthentication.enabled`); explicit GitHub authentication and native provider sign-in remain available.
 
 The **Specsplice release** workflow builds and tests the extracted archives on macOS ARM64, macOS x86-64, and Ubuntu x86-64. Run it manually to get CI artifacts. Pushing a version tag from `main` publishes the three verified archives and `SHA256SUMS` as a GitHub prerelease. New previews use `Specsplice.app` on macOS and `Specsplice/specsplice` on Linux. The `v0.1.0` preview retains the app and archive names from its original release as Specsplice. The app's compatibility version follows the Code OSS base. [Release workflow](../../.github/workflows/release.yml)
 

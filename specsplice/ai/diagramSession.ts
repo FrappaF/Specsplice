@@ -5,13 +5,13 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ErrorObject } from 'ajv';
 import { active, atomicJson, atomicText, lock, managed, snapshotId } from '../runtime/projectStore.ts';
 import { projectMetadataPath } from '../runtime/projectPaths.ts';
-import { readSnapshot, writeSnapshot, type ImportSnapshot } from '../code-import/snapshot.ts';
+import { readExplorationSnapshot, writeSnapshot, type ImportSnapshot } from '../code-import/snapshot.ts';
 import { importCode, type CodeImport } from '../code-import/importCode.ts';
 import { contentHash, sourceFile } from '../runtime/sourceChanges.ts';
 import { applyReconciliation, assertNoInterruptedOperation, operationHistory, recoverReconciliation } from '../code-import/reconciliationJournal.ts';
 import { ExplorationSourceRangeError, explorationCapabilities, explorationPage, refreshExplorationAnalysis, indexScopeRevision, readExplorationSource, searchExplorationSource, sourceRole, type ExplorationCapabilities, type IndexQuery } from '../code-import/explorationIndex.ts';
-import { diagramAuditToolDefinitions, diagramProposalExample, diagramSessionInstruction, diagramToolDefinitions, diagramViewCatalog } from '../../src/vs/workbench/contrib/specsplice/common/diagramTools.ts';
-import { defaultProjectDiagramExplorationBudget, getDiagramBudgetExtensionCapacity, isDiagramExplorationBudget, maximumDiagramExplorationBudget, type DiagramExplorationBudget } from '../../src/vs/workbench/contrib/specsplice/common/diagramExplorationBudget.ts';
+import { diagramAuditToolDefinitions, diagramElementMatchGuide, diagramProposalExample, diagramSessionInstruction, diagramToolDefinitions, diagramViewCatalog, diagramViewCommandExamples, maxDiagramAuditFindings } from '../../src/vs/workbench/contrib/specsplice/common/diagramTools.ts';
+import { defaultProjectDiagramExplorationBudget, getDiagramBudgetExtensionCapacity, isDiagramExplorationBudget, maximumSafeDiagramExplorationBudget, type DiagramExplorationBudget } from '../../src/vs/workbench/contrib/specsplice/common/diagramExplorationBudget.ts';
 import { applyDiagramProposal, diagramModelRevision, proposeDiagramModel, type DiagramProposal, type DiagramProposalRequest } from '../../src/vs/workbench/contrib/specsplice/common/modelProposals.ts';
 import { migrateSemanticModelToV5 } from '../../src/vs/workbench/contrib/specsplice/common/modelMigration.ts';
 import { canonicalJson } from '../../src/vs/workbench/contrib/specsplice/common/modelSerialization.ts';
@@ -25,9 +25,10 @@ import { getMandatoryC4Coverage } from '../../src/vs/workbench/contrib/specsplic
 import { isDisclosableSource } from '../code-import/paths.ts';
 import { diagramFeatureCatalog, diagramFeatureStage, diagramProjectBlockers, diagramProjectProposal, projectDrafts, scheduleMandatoryC4Diagrams, stageDiagramProject, validateDiagramPlan, type DiagramFeature, type DiagramFeatureCatalog, type DiagramFeaturePlan, type DiagramPlan, type DiagramPlanItem } from './diagramProject.ts';
 import { notationNodeSize } from '../../src/vs/workbench/contrib/specsplice/common/diagramLayout.ts';
-import { checkpointToolAllowed, diagramCheckpointSchema, sameDiagramCheckpoint, type DiagramCheckpoint } from './diagramCheckpoint.ts';
+import { checkpointToolAllowed, diagramCheckpointSchema, maxDiagramToolResponseBytes, sameDiagramCheckpoint, type DiagramCheckpoint } from './diagramCheckpoint.ts';
+import { reusableCheckpointEvidence } from './diagramCheckpointEvidence.ts';
 import { auditCorrectionContent, auditDiagram, auditDraftRevision, auditInventory, auditReuse, auditTouchesViews } from './diagramAudit.ts';
-import type { CodeDiagramAuditReport } from '../../src/vs/workbench/contrib/specsplice/common/codeBridge.ts';
+import type { CodeDiagramAuditProgress, CodeDiagramAuditReport } from '../../src/vs/workbench/contrib/specsplice/common/codeBridge.ts';
 
 export type ExplorationBudget = DiagramExplorationBudget;
 const defaultExplorationBudget: ExplorationBudget = { maxToolCalls: 80, maxReadBytes: 1024 * 1024, maxDurationMs: 30 * 60 * 1000, maxModelTurns: 8 };
@@ -35,12 +36,14 @@ type TaskState = 'queued' | 'running' | 'waitingContext' | 'waitingUser' | 'bloc
 interface ExplorationTask { id: string; intent: string; status: TaskState; gaps: string[]; proposalId?: string; previewedProposalId?: string }
 const currentToolName = (name: string): string => name.replace(/^(?:ordito|ade)_/, 'specsplice_');
 
-interface ToolReceipt { id: string; fingerprint: string; tool: string; turnId?: string; checkpoint?: DiagramCheckpoint; status: 'running' | 'complete' | 'interrupted'; inputBytes: number; outputBytes: number; durationMs?: number; diagnostics?: string[]; diagnosticDetails?: string[]; audit?: { revision: string; viewId?: string; nextCursor?: string | null } }
+interface ToolReceipt { id: string; fingerprint: string; tool: string; turnId?: string; checkpoint?: DiagramCheckpoint; status: 'running' | 'complete' | 'interrupted'; inputBytes: number; outputBytes: number; durationMs?: number; diagnostics?: string[]; diagnosticDetails?: string[]; sourceRead?: { id: string; symbolId?: string }; audit?: { revision: string; viewId?: string; nextCursor?: string | null } }
 interface DiagramAudit { sourceRevision: string; draftRevision: string; report: CodeDiagramAuditReport; proposals: DiagramProposal[] }
 export interface DiagramExplorationSession {
 	version: 2; id: string; root: string; projectId: string; created: number; model: string; workflow?: 'project'; plan?: DiagramPlan; runs?: { id: string; model: string; started: number }[];
 	featureWorkflow?: true; featureCatalog?: DiagramFeatureCatalog; featurePlans?: DiagramFeaturePlan[]; catalogNeedsRefresh?: true;
 	audit?: DiagramAudit;
+	auditInspectionRevision?: { revision: string; draftRevision: string };
+	partialAudit?: { revision: string; report: CodeDiagramAuditReport };
 	budget: ExplorationBudget; usage: { toolCalls: number; readBytes: number; modelTurns: string[]; inputTokens: null; outputTokens: null; turnsObservable: boolean };
 	evidence: EvidenceRecord[]; queries: IndexQuery[]; proposals: DiagramProposal[]; tasks: ExplorationTask[]; calls: ToolReceipt[];
 	publication?: { proposalIds?: string[]; proposalId: string; destination: string; status: 'publishing' | 'applied' | 'rolledBack' };
@@ -60,19 +63,37 @@ const requestValidator = new Ajv2020().compile({ type: 'object', additionalPrope
 	workflow: { const: 'project' }, featureWorkflow: { const: true }, checkpoint: diagramCheckpointSchema, reviewId: { type: 'string', maxLength: 100 }, action: { enum: ['open', 'status', 'tool', 'publish', 'budget', 'review', 'publishAll'] }, sessionId: { type: 'string', maxLength: 100 }, model: { type: 'string', minLength: 1, maxLength: 200 }, budget: { type: 'object' }, budgetIncrease: { type: 'object' }, tool: { type: 'string', maxLength: 120 }, arguments: { type: 'object' }, callId: { type: 'string', maxLength: 300 }, turnId: { type: 'string', maxLength: 300 }, proposalId: { type: 'string', maxLength: 100 }
 } });
 const toolValidator = new Ajv2020({ strict: false, allErrors: true });
-const validators = new Map([...diagramToolDefinitions, ...diagramAuditToolDefinitions].map(tool => [tool.name, toolValidator.compile(tool.inputSchema)]));
+const validators = new Map([...diagramToolDefinitions, ...diagramAuditToolDefinitions].map(tool => [tool.name, toolValidator.compile<object>(tool.inputSchema)]));
 const commandValidators = new Map(diagramToolDefinitions.find(tool => tool.name === 'specsplice_model_propose')!.inputSchema.properties!.commands.items!.oneOf!.map(schema => [String(schema.properties!.kind.const), { schema, validate: toolValidator.compile(schema) }]));
 const projectQueues = new Map<string, Promise<void>>();
 
 /** Models can search in parallel; serialize this process before taking the shared publication lock. */
-async function explorationLock<T>(root: string, task: () => Promise<T>): Promise<T> {
+async function explorationLock<T>(root: string, task: () => Promise<T>, signal: AbortSignal | undefined, waitForLock: boolean, onLockWait?: () => void): Promise<T> {
+	signal?.throwIfAborted();
 	const previous = projectQueues.get(root) ?? Promise.resolve();
 	let release!: () => void;
-	const current = new Promise<void>(resolve => { release = resolve; });
+	const claimant = new Promise<void>(resolve => { release = resolve; });
+	// A cancelled queued request must not let a later request overtake its still-active predecessor.
+	const current = previous.then(() => claimant);
 	projectQueues.set(root, current);
-	await previous;
-	try { return await lock(root, task); }
-	finally { release(); if (projectQueues.get(root) === current) { projectQueues.delete(root); } }
+	let cancel: (() => void) | undefined;
+	try {
+		if (signal) {
+			await Promise.race([previous, new Promise<never>((_, reject) => {
+				cancel = () => reject(signal.reason);
+				signal.addEventListener('abort', cancel, { once: true });
+				if (signal.aborted) { cancel(); }
+			})]);
+		} else { await previous; }
+		signal?.throwIfAborted();
+		// Allow the previous provider's MCP child to release the lock, including a normal
+		// stale-lock recovery, rather than failing a resumed checkpoint on transient contention.
+		return await lock(root, task, { waitMs: waitForLock ? 310_000 : 0, signal, onWait: onLockWait });
+	} finally {
+		if (cancel) { signal?.removeEventListener('abort', cancel); }
+		release();
+		void current.then(() => { if (projectQueues.get(root) === current) { projectQueues.delete(root); } });
+	}
 }
 
 function featureStage(session: DiagramExplorationSession): { phase: DiagramCheckpoint['phase'] | 'review'; nextFeatureId?: string; nextTaskId?: string; nextFindingId?: string } {
@@ -94,13 +115,37 @@ function isCompletedPublication(session: DiagramExplorationSession): boolean {
 }
 
 /** Resume a partially inspected draft set only while the source and diagram revisions match. */
-function auditProgress(session: DiagramExplorationSession, revision: string) {
-	const inspections = session.calls.filter(call => call.status === 'complete' && call.audit?.revision === revision);
-	const inspected = new Set(inspections.filter(call => call.audit?.nextCursor === null).map(call => call.audit?.viewId));
-	const waiting = new Set(projectDrafts(session.proposals).flatMap(proposal => proposal.patch.filter(patch => patch.collection === 'views' && patch.value && !inspected.has(patch.id)).map(patch => patch.id)));
-	const cursors = new Map(inspections.filter(call => call.audit?.nextCursor).map(call => [call.audit?.viewId, call.audit?.nextCursor]));
-	const reuseInspected = inspections.some(call => currentToolName(call.tool) === 'specsplice_audit_reuse' && call.audit?.nextCursor === null);
-	return { remainingViewIds: [...waiting], partialViews: [...waiting].flatMap(viewId => cursors.has(viewId) ? [{ viewId, cursor: cursors.get(viewId) }] : []), sourceInspected: inspections.some(call => currentToolName(call.tool) === 'specsplice_source_read' || currentToolName(call.tool) === 'specsplice_source_search'), reuseInspected, reuseCursor: reuseInspected ? undefined : cursors.get(undefined) };
+function auditProgress(session: DiagramExplorationSession, revision: string): CodeDiagramAuditProgress {
+	const inspections = session.calls.filter(call => call.status === 'complete' && !call.diagnostics?.length && call.audit?.revision === revision);
+	const listings = new Map<string | undefined, { complete: boolean; offset: number; cursor?: string }>();
+	const sourceReads = new Set<string>();
+	for (const call of inspections) {
+		const tool = currentToolName(call.tool), receipt = call.audit!;
+		if (tool === 'specsplice_source_read' || tool === 'specsplice_source_search') {
+			sourceReads.add(call.sourceRead?.id ?? call.fingerprint);
+			continue;
+		}
+		if (tool !== 'specsplice_audit_diagram' && tool !== 'specsplice_audit_reuse') { continue; }
+		const previous = listings.get(receipt.viewId);
+		if (previous?.complete) { continue; }
+		if (receipt.nextCursor === null) {
+			listings.set(receipt.viewId, { complete: true, offset: previous?.offset ?? 0 });
+		} else if (receipt.nextCursor) {
+			const offset = Number(receipt.nextCursor.slice(receipt.nextCursor.lastIndexOf(':') + 1));
+			// A retry may recompute earlier pages, possibly with a different page size. Never rewind the saved cursor.
+			if (Number.isSafeInteger(offset) && offset > (previous?.offset ?? 0)) { listings.set(receipt.viewId, { complete: false, offset, cursor: receipt.nextCursor }); }
+		}
+	}
+	const waiting = new Set(projectDrafts(session.proposals).flatMap(proposal => proposal.patch.filter(patch => patch.collection === 'views' && patch.value && !listings.get(patch.id)?.complete).map(patch => patch.id)));
+	const reuse = listings.get(undefined), partial = session.partialAudit?.revision === revision ? session.partialAudit.report : undefined;
+	const milestone = [...listings.values()].reduce((total, listing) => total + listing.offset + Number(listing.complete), sourceReads.size + (partial ? 1 + partial.findings.length : 0));
+	return { revision, milestone, remainingViewIds: [...waiting], partialViews: [...waiting].flatMap(viewId => { const cursor = listings.get(viewId)?.cursor; return cursor ? [{ viewId, cursor }] : []; }), sourceInspected: !!sourceReads.size, reuseInspected: !!reuse?.complete, reuseCursor: reuse?.cursor };
+}
+
+/** Lock-free status reports the last checked source revision, but never progress for a changed staged diagram. */
+function savedAuditProgress(session: DiagramExplorationSession, model: SemanticModelV4): CodeDiagramAuditProgress | undefined {
+	const inspection = session.auditInspectionRevision;
+	return featureStage(session).phase === 'audit' && inspection?.draftRevision === auditDraftRevision(model) ? auditProgress(session, inspection.revision) : undefined;
 }
 
 /** Count a page only if the reviewer has obtained every preceding page in this revision. */
@@ -147,12 +192,37 @@ function sessionSummary(session: DiagramExplorationSession, blockers: string[]) 
 	return { sessionId: session.id, model: session.model, workflow: session.workflow, ...featureSessionSummary(session), ...(checkpointFailures.length ? { checkpointFailures } : {}), plan: session.plan, batch: session.workflow === 'project' ? { blockers: [...blockers, ...projectBlockers(session)] } : undefined, budget: session.budget, budgetWindow: { started: session.created, measuredAt, elapsedMs, remainingMs: Math.max(0, session.budget.maxDurationMs - elapsedMs) }, usage: session.usage, budgetStatus: { exhausted: [session.usage.toolCalls >= session.budget.maxToolCalls ? 'calls' : '', session.usage.readBytes >= session.budget.maxReadBytes ? 'bytes' : '', elapsedMs >= session.budget.maxDurationMs ? 'duration' : '', session.usage.turnsObservable && session.usage.modelTurns.length >= session.budget.maxModelTurns ? 'turns' : ''].filter(Boolean) }, tasks: session.tasks, proposals: allProposals(session).filter(proposal => !proposal.supersededBy && !proposal.excludedByPlan && !proposal.discardedReason).map(proposal => ({ id: proposal.id, status: proposal.status, diagnostics: proposal.diagnostics, views: proposal.patch.filter(patch => patch.collection === 'views' && patch.value !== null).map(patch => patch.value) })), instruction: diagramSessionInstruction };
 }
 
+/** Only the proposal linked to the active task can advance its checkpoint, even when repairing an existing view. */
+function checkpointRequiredAction(task: ExplorationTask, proposal: Pick<DiagramProposal, 'status'> | undefined, validationFailure?: string) {
+	const taskId = task.id;
+	const proposalId = task.proposalId;
+	if (task.status !== 'running') {
+		return { tool: 'specsplice_task_update', taskId, instruction: 'Mark this task running before preparing or resuming its draft.' };
+	}
+	if (!proposalId || proposal?.status !== 'ready' || validationFailure) {
+		return { tool: 'specsplice_model_propose', taskId, ...(proposalId ? { proposalId } : {}), ...(validationFailure ? { validationFailure } : {}), instruction: proposalId ? 'Replace this task’s linked proposal with a fresh proposalId using supersedes. Keep canonical view and element IDs.' : 'Submit a NEW proposalId with this taskId. Reuse the existing canonical view ID when repairing a view, not the proposalId of a completed task. Do not supersede another task’s proposal.' };
+	}
+	if (task.previewedProposalId !== proposalId) {
+		return { tool: 'specsplice_view_preview', taskId, proposalId, instruction: 'Preview this task’s linked proposal and address its diagnostics.' };
+	}
+	return { tool: 'specsplice_task_update', taskId, proposalId, instruction: 'Mark this task ready with its linked, successfully previewed proposalId.' };
+}
+
 /** A fresh provider turn sees the active plan and compact canonical references to earlier work. */
 function checkpointInspection(session: DiagramExplorationSession, summary: ReturnType<typeof sessionSummary>, model: SemanticModelV4) {
 	const stage = featureStage(session);
 	const currentFeature = session.featureCatalog?.features.find(feature => feature.id === stage.nextFeatureId);
 	const task = session.tasks.find(task => task.id === stage.nextTaskId);
 	const item = session.plan?.items.find(item => item.id === stage.nextTaskId);
+	const draft = task?.proposalId ? summary.proposals.find(proposal => proposal.id === task.proposalId) : undefined;
+	// An interrupted legacy task may have a ready, previewed draft that predates the
+	// C4 scope checks. Direct it to repair instead of repeating a rejected ready update.
+	let validationFailure: string | undefined;
+	if (item && draft?.status === 'ready' && (item.viewKind === 'c4Container' || item.viewKind === 'c4Component')) {
+		const proposal = session.proposals.find(entry => entry.id === draft.id)!;
+		try { validateFeatureProposal(model, session.featureCatalog!, item, proposal); }
+		catch (error) { validationFailure = error instanceof Error ? error.message : 'invalidC4Draft'; }
+	}
 	// Plan IDs identify tasks, not semantic objects. Supply the canonical views of completed
 	// prerequisites so a detail view can reuse the correct subject from its parent draft.
 	const prerequisites = [...new Set([...(item?.parentId ? [item.parentId] : []), ...item?.dependsOn ?? []])].slice(0, 12).flatMap(taskId => {
@@ -166,7 +236,7 @@ function checkpointInspection(session: DiagramExplorationSession, summary: Retur
 		...stage, currentFeature,
 		features: session.featureCatalog?.features.map(({ id, name, dependsOn, elementId }) => ({ id, name, dependsOn, elementId })),
 		plan: session.plan?.items.map(item => item.id === stage.nextTaskId ? item : { id: item.id, name: item.name, viewKind: item.viewKind, featureId: item.featureId }),
-		task, draft: task?.proposalId ? summary.proposals.find(proposal => proposal.id === task.proposalId) : undefined, prerequisites,
+		task, draft, ...(task ? { requiredAction: checkpointRequiredAction(task, draft, validationFailure) } : {}), prerequisites,
 		reusableObjects: { elements: model.semantics.elements.length, relations: model.semantics.relations.length },
 		blockers: summary.batch?.blockers.slice(0, 12), budgetStatus: summary.budgetStatus, checkpointFailures: summary.checkpointFailures
 	};
@@ -184,11 +254,21 @@ function savedReceiptDiagnostics(call: ToolReceipt): string[] {
 	return (call.diagnosticDetails ?? call.diagnostics ?? []).slice(0, 8).map(detail => detail.slice(0, 600));
 }
 
+function elementMatchDiagnostics(query: DiagramModelQuery, path: string): object[] {
+	if (!query.match) { return []; }
+	const conflict = query.collection !== 'elements' ? 'collection' : (['id', 'relatedTo', 'cursor'] as const).find(field => query[field] !== undefined);
+	return conflict ? [{ code: 'invalidElementLookup', field: path + '/' + conflict, requirement: diagramElementMatchGuide, recoverable: true }] : [];
+}
+
 /** Select the command's actual union branch instead of reporting an unrelated merge schema. */
 function argumentDiagnostics(tool: string, args: object): object[] {
 	const validate = validators.get(tool);
 	if (!validate) { return [{ code: 'unsupportedTool', recoverable: true }]; }
-	if (validate(args)) { return []; }
+	if (validate(args)) {
+		if (tool === 'specsplice_model_query') { return elementMatchDiagnostics(args as DiagramModelQuery, ''); }
+		if (tool === 'specsplice_model_query_batch') { return (args as { queries: DiagramModelQuery[] }).queries.flatMap((query, index) => elementMatchDiagnostics(query, '/queries/' + index)); }
+		return [];
+	}
 	const diagnostic = (error: ErrorObject, prefix = '') => ({ code: 'invalidToolArguments', field: prefix + error.instancePath, requirement: error.message ?? '', keyword: error.keyword, details: error.params, recoverable: true });
 	const { commands, proposals } = args as { commands?: unknown; proposals?: ({ commands?: unknown } | null)[] };
 	const commandLists = tool === 'specsplice_model_propose' ? [{ path: '/commands', commands }] : tool === 'specsplice_audit_repair' && Array.isArray(proposals) ? proposals.map((proposal, index) => ({ path: `/proposals/${index}/commands`, commands: proposal?.commands })) : [];
@@ -213,8 +293,8 @@ function budget(value: ExplorationBudget): ExplorationBudget {
 
 /** Apply a validated increment under the session lock, retaining all consumed usage. */
 function extendBudget(session: DiagramExplorationSession, increase: ExplorationBudget, now: number): void {
-	const keys = Object.keys(maximumDiagramExplorationBudget) as (keyof ExplorationBudget)[];
-	if (!keys.every(key => Number.isSafeInteger(increase[key]) && increase[key] >= 0 && increase[key] <= maximumDiagramExplorationBudget[key]) || !keys.some(key => increase[key] > 0)) { throw new Error('invalidSessionBudgetIncrease'); }
+	const keys = Object.keys(maximumSafeDiagramExplorationBudget) as (keyof ExplorationBudget)[];
+	if (!keys.every(key => Number.isSafeInteger(increase[key]) && increase[key] >= 0) || !keys.some(key => increase[key] > 0)) { throw new Error('invalidSessionBudgetIncrease'); }
 	const elapsedMs = Math.max(0, now - session.created);
 	const remainingMs = Math.max(0, session.budget.maxDurationMs - elapsedMs);
 	const capacity = getDiagramBudgetExtensionCapacity(session.budget, session.usage, remainingMs);
@@ -311,11 +391,37 @@ function validateFeatureProposal(model: SemanticModelV4, catalog: DiagramFeature
 	if (!view || view.name !== item.name || view.kind !== item.viewKind) { throw new Error('plannedProposalScopeMismatch'); }
 	if (item.requiredC4) {
 		if (item.requiredC4SubjectId && view.subjectId !== item.requiredC4SubjectId) { throw new Error('mandatoryC4SubjectMismatch'); }
-		if (proposal.status !== 'ready') { return; }
-		const missing = getMandatoryC4Coverage(candidate).filter(gap => gap.viewKind === view.kind && (!gap.subjectId || gap.subjectId === view.subjectId));
-		if (missing.length) { throw new Error('mandatoryC4DiagramIncomplete:' + missing.map(gap => gap.code).join(',')); }
-		return;
+		if (item.requiredC4ViewId && view.id !== item.requiredC4ViewId) { throw new Error('mandatoryC4ViewMismatch'); }
 	}
+	// Descriptive source models have no blueprint, so the blueprint contract does not
+	// validate C4 scope. Validate each new C4 draft here, not every historical draft on
+	// resume: legacy incomplete diagrams must remain replayable and repairable.
+	if (proposal.status === 'ready' && (view.kind === 'c4Container' || view.kind === 'c4Component')) {
+		if (!view.subjectId || !view.contextIds || !view.nodes.some(node => node.elementId === view.subjectId)) { throw new Error('mandatoryC4ScopeRequired'); }
+		const subject = candidate.semantics.elements.find(element => element.id === view.subjectId);
+		if (view.kind === 'c4Container' ? subject?.kind !== 'system' || subject.scope !== 'governed' : subject?.kind !== 'container') { throw new Error('mandatoryC4DiagramIncomplete:mandatoryC4ArchitectureMissing'); }
+		const owners = new Map(candidate.foundation.ownership.filter(entry => entry.role === 'architecture').map(entry => [entry.elementId, entry.ownerId]));
+		if (view.kind === 'c4Component') {
+			const visited = new Set([view.subjectId]);
+			let ownerId = owners.get(view.subjectId), system: SemanticElement | undefined;
+			while (ownerId && !visited.has(ownerId)) {
+				visited.add(ownerId);
+				const owner = candidate.semantics.elements.find(element => element.id === ownerId);
+				if (owner?.kind === 'system') { system = owner; break; }
+				ownerId = owners.get(ownerId);
+			}
+			if (system?.scope !== 'governed') { throw new Error('mandatoryC4DiagramIncomplete:mandatoryC4ArchitectureMissing'); }
+		}
+		if (view.nodes.some(node => node.elementId !== view.subjectId && !view.contextIds!.includes(node.elementId) && owners.get(node.elementId) !== view.subjectId)) { throw new Error('mandatoryC4DiagramIncomplete:mandatoryC4ArchitectureMissing'); }
+		if (item.requiredC4 || !item.featureId) {
+			// Evaluate this particular shared view, so an older complete sibling cannot
+			// mask an incomplete overview. Feature details may show a narrower scope.
+			const scoped = { ...candidate, views: candidate.views.filter(entry => entry.kind !== view.kind || entry.subjectId !== view.subjectId || entry.id === view.id) };
+			const missing = getMandatoryC4Coverage(scoped).filter(gap => gap.viewKind === view.kind && (!gap.subjectId || gap.subjectId === view.subjectId));
+			if (missing.length) { throw new Error('mandatoryC4DiagramIncomplete:' + [...new Set(missing.map(gap => gap.code))].join(',')); }
+		}
+	}
+	if (item.requiredC4) { return; }
 	if (!item.featureId) {
 		if (view.featureId) { throw new Error('plannedProposalScopeMismatch'); }
 		return;
@@ -346,6 +452,11 @@ function reopenAffectedTasks(state: CodeImport, session: DiagramExplorationSessi
 	}
 }
 
+class CheckpointProposalError extends Error {
+	readonly requirement: string;
+	constructor(code: string, requirement: string) { super(code); this.requirement = requirement; }
+}
+
 function verifyTaskProgress(session: DiagramExplorationSession, task: ExplorationTask, item: DiagramPlanItem): void {
 	const stage = featureStage(session);
 	if (stage.phase === 'discovery') { throw new Error('featureCatalogRequired'); }
@@ -356,8 +467,14 @@ function verifyTaskProgress(session: DiagramExplorationSession, task: Exploratio
 		return;
 	}
 	if (item.id !== stage.nextTaskId) { throw new Error('diagramTaskOutOfOrder:' + (stage.nextTaskId ?? 'none')); }
-	if (task.proposalId && task.proposalId !== previous.proposalId) { throw new Error('plannedProposalNotReady'); }
-	if (task.status === 'ready' && (!task.proposalId || previous.previewedProposalId !== task.proposalId)) { throw new Error('plannedProposalNotPreviewed'); }
+	if (task.proposalId && task.proposalId !== previous.proposalId) {
+		if (item.requiredC4) { throw new CheckpointProposalError('plannedProposalNotReady', previous.proposalId ? `Use this task’s linked proposalId ${previous.proposalId}, not another task’s proposal.` : 'Create a fresh specsplice_model_propose with the active taskId, reusing the canonical view ID, not another task’s proposalId.'); }
+		throw new Error('plannedProposalNotReady');
+	}
+	if (task.status === 'ready' && (!task.proposalId || previous.previewedProposalId !== task.proposalId)) {
+		if (item.requiredC4) { throw new CheckpointProposalError('plannedProposalNotPreviewed', task.proposalId ? `Preview this task’s linked proposalId ${task.proposalId} before marking it ready.` : 'Create and preview a proposal linked to this task before marking it ready.'); }
+		throw new Error('plannedProposalNotPreviewed');
+	}
 }
 const transitions: Record<TaskState, TaskState[]> = {
 	queued: ['running', 'cancelled'], running: ['waitingContext', 'waitingUser', 'blocked', 'ready', 'cancelled'], waitingContext: ['running', 'blocked', 'cancelled'], waitingUser: ['running', 'cancelled'], blocked: ['running', 'cancelled'], ready: ['running', 'applied', 'cancelled'], applied: ['running'], cancelled: ['queued']
@@ -374,10 +491,10 @@ function updateTask(session: DiagramExplorationSession, task: ExplorationTask): 
 }
 
 /** One project-scoped domain service serves both workbench tools and the official MCP adapter. */
-export async function executeDiagramExploration(snapshotDirectory: string, request: ExplorationRequest, signal?: AbortSignal): Promise<DiagramExplorationResult> {
+export async function executeDiagramExploration(snapshotDirectory: string, request: ExplorationRequest, signal?: AbortSignal, cleanPreview?: Pick<DiagramExplorationResult, 'semanticRevision' | 'indexRevision'> & { views: ModelView[] }, onLockWait?: () => void): Promise<DiagramExplorationResult> {
 	if (Buffer.byteLength(JSON.stringify(request)) > 1024 * 1024) { throw new Error('explorationRequestLimit'); }
 	if (!requestValidator(request) || request.checkpoint && (request.action !== 'tool' || !request.turnId) || request.budgetIncrease && (request.action !== 'budget' || request.budget)) { throw new Error('invalidExplorationRequest'); }
-	const initial = await readSnapshot(snapshotDirectory), root = initial.state.sourceRoot;
+	const initial = await readExplorationSnapshot(snapshotDirectory), root = initial.state.sourceRoot;
 	if (snapshotDirectory !== initial.directory || initial.directory !== await projectMetadataPath(root, 'imports', basename(initial.directory))) { throw new Error('snapshotOutsideProjectScope'); }
 	// UI progress reads must neither contend with the MCP writer nor rewrite its session file.
 	if (request.action === 'status') {
@@ -387,14 +504,15 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		const staged = session.workflow === 'project' ? stageDiagramProject(architecture(initial), allProposals(session)) : { model: architecture(initial), blockers: [] };
 		if (session.workflow === 'project') { scheduleMandatoryC4Diagrams(staged.model, session); }
 		const toolActivity = session.calls.slice(-30).map(call => ({ id: call.id, tool: currentToolName(call.tool), turnId: call.turnId, state: call.diagnostics?.length && call.status === 'complete' ? 'failed' : call.status, ...(call.diagnostics?.length ? { diagnostics: savedReceiptDiagnostics(call) } : {}) }));
-		return { version: 2, sessionId: session.id, sourceRevision: initial.state.revision, indexRevision: initial.state.revision, semanticRevision: await diagramModelRevision(staged.model), capabilities: explorationCapabilities(initial.state), data: { ...sessionSummary(session, [...staged.blockers, ...mandatoryC4Blockers(session, staged.model)]), toolActivity }, diagnostics: [] };
+		const inspection = savedAuditProgress(session, staged.model);
+		return { version: 2, sessionId: session.id, sourceRevision: initial.state.revision, indexRevision: initial.state.revision, semanticRevision: await diagramModelRevision(staged.model), capabilities: explorationCapabilities(initial.state), data: { ...sessionSummary(session, [...staged.blockers, ...mandatoryC4Blockers(session, staged.model)]), ...(inspection ? { auditProgress: inspection } : {}), toolActivity }, diagnostics: [] };
 	}
 
 	return explorationLock(root, async () => {
 		signal?.throwIfAborted();
 		const pointer = await active(root);
 		if (!pointer) { throw new Error('projectNotImported'); }
-		const snapshot = await readSnapshot(await projectMetadataPath(root, 'imports', pointer));
+		const snapshot = await readExplorationSnapshot(await projectMetadataPath(root, 'imports', pointer));
 		let session: DiagramExplorationSession;
 		if (request.action === 'open' && !request.sessionId) {
 			session = { version: 2, id: randomUUID(), root, projectId: snapshot.state.projectId, model: request.model ?? 'user-selected', created: Date.now(), budget: budget(request.budget ?? defaultExplorationBudget), usage: { toolCalls: 0, readBytes: 0, modelTurns: [], inputTokens: null, outputTokens: null, turnsObservable: false }, evidence: [], queries: [], proposals: [], tasks: [{ id: 'overview', intent: 'Discover the main runtime responsibilities and integrations', status: 'queued', gaps: [] }], calls: [] };
@@ -431,6 +549,11 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		const corrected = session.audit?.proposals.length ? stageDiagramProject(generated.model, session.audit.proposals) : generated;
 		const model = corrected.model, semanticRevision = corrected === generated ? generatedRevision : await diagramModelRevision(model);
 		if (session.workflow === 'project' && scheduleMandatoryC4Diagrams(model, session)) { delete session.audit; }
+		if (featureStage(session).phase === 'audit') {
+			const draftRevision = auditDraftRevision(model), revision = contentHash(queryState.revision + draftRevision);
+			session.auditInspectionRevision = { revision, draftRevision };
+			if (session.partialAudit && session.partialAudit.revision !== revision) { delete session.partialAudit; }
+		}
 		const stagingBlockers = corrected === generated ? generated.blockers : [...generated.blockers, ...corrected.blockers];
 		for (const evidence of model.foundation.evidence ?? []) { if (!session.evidence.some(entry => entry.id === evidence.id)) { session.evidence.push(evidence); } }
 		const capabilities = explorationCapabilities(state);
@@ -442,7 +565,8 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 			for (const occurrence of model.foundation.occurrences) { if (occurrence.evidenceIds?.some(id => staleEvidence.has(id))) { affected.add(occurrence.id); } }
 			for (const scenario of model.foundation.interactions) { if (scenario.description?.evidenceIds.some(id => staleEvidence.has(id)) || scenario.occurrenceIds.some(id => affected.has(id))) { affected.add(scenario.id); } }
 			const invalidation = { evidenceIds: [...staleEvidence], objectIds: [...affected], viewIds: model.views.filter(view => view.nodes.some(node => affected.has(node.elementId)) || view.relationIds.some(id => affected.has(id)) || affected.has(view.interactionId ?? '')).map(view => view.id), queryIds: session.queries.filter(query => query.revision !== indexScopeRevision(queryState, query.filePrefix)).map(query => query.id) };
-			return { ...sessionSummary(session, [...stagingBlockers, ...mandatoryC4Blockers(session, model)]), invalidation, sourceChanged: state.revision !== snapshot.state.revision };
+			const inspection = savedAuditProgress(session, model);
+			return { ...sessionSummary(session, [...stagingBlockers, ...mandatoryC4Blockers(session, model)]), ...(inspection ? { auditProgress: inspection } : {}), invalidation, sourceChanged: state.revision !== snapshot.state.revision };
 		};
 		if (request.action === 'budget') {
 			if (request.budgetIncrease) { extendBudget(session, request.budgetIncrease, Date.now()); }
@@ -507,7 +631,8 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 			for (const task of session.tasks.filter(task => task.proposalId === proposal.id)) { task.status = 'applied'; }
 			await save(session); return envelope({ applied: true, snapshot: destination, proposalId: proposal.id });
 		}
-		const tool = currentToolName(request.tool ?? ''), args = request.arguments ?? {};
+		const tool = currentToolName(request.tool ?? '');
+		let args = request.arguments ?? {};
 		const scope = request.checkpoint, currentStage = featureStage(session);
 		const auditing = currentStage.phase === 'audit' || currentStage.phase === 'repair';
 		if (!scope && (tool.startsWith('specsplice_audit_') || auditing && !diagramToolDefinitions.find(definition => definition.name === tool)?.readOnly)) { return envelope(currentStage, [{ code: 'diagramAuditCheckpointRequired', recoverable: false }]); }
@@ -517,6 +642,22 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 			if (auditing && (stagingBlockers.length || diagramProjectBlockers(session.plan, session.tasks, session.proposals).length || state.analysis.semanticInvalidated)) { return envelope(currentStage, [{ code: 'diagramAuditDraftsNotReady', recoverable: true }]); }
 			const checkpointCalls = session.usage.toolCalls - scope.toolCalls, checkpointBytes = session.usage.readBytes - scope.readBytes;
 			if (checkpointCalls < 0 || checkpointBytes < 0 || !auditing && (checkpointCalls >= 40 || checkpointBytes >= 512 * 1024)) { return envelope(currentStage, [{ code: 'diagramCheckpointBudgetExhausted', recoverable: false }]); }
+		}
+		// The MCP adapter previews and advances in separate durable operations. Resolve the
+		// final update under the lock so it cannot clear newer gaps or accept a stale preview.
+		if (cleanPreview) {
+			const { id, proposalId } = args as Partial<ExplorationTask>;
+			const task = session.tasks.find(entry => entry.id === id);
+			if (tool !== 'specsplice_task_update' || scope?.phase !== 'diagrams' || !task || task.id !== scope.nextTaskId || task.status !== 'running' || task.proposalId !== proposalId || task.previewedProposalId !== proposalId || task.gaps.length) {
+				return envelope({ taskId: id, proposalId, gaps: task?.gaps.slice(0, 3).map(gap => gap.slice(0, 240)) ?? [] }, [{ code: 'diagramTaskNeedsReview', recoverable: true, action: 'Inspect the saved task and resolve its gaps before marking it ready.' }]);
+			}
+			const staged = stageTaskModel(publishedModel, session);
+			// Semantic revisions deliberately exclude manual layout. Confirm the exact views the preview checked.
+			const changedView = cleanPreview.views.some(view => canonicalJson(staged.views.find(current => current.id === view.id) ?? null) !== canonicalJson(view));
+			if (changedView || cleanPreview.indexRevision !== queryState.revision || cleanPreview.semanticRevision !== await diagramModelRevision(staged)) {
+				return envelope({ taskId: id, proposalId }, [{ code: 'diagramPreviewChanged', recoverable: true, action: 'Inspect the active task and preview its current draft again.' }]);
+			}
+			args = { id, proposalId, status: 'ready', intent: task.intent, gaps: task.gaps };
 		}
 		const callId = request.callId ?? randomUUID(), fingerprint = contentHash(canonicalJson({ tool, args }));
 		const previousCall = session.calls.find(call => call.id === callId);
@@ -529,14 +670,16 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 			session.usage.modelTurns.push(request.turnId); session.usage.turnsObservable = true;
 		}
 		if (session.usage.toolCalls >= session.budget.maxToolCalls || session.usage.readBytes >= session.budget.maxReadBytes || Date.now() - session.created >= session.budget.maxDurationMs) { return envelope({}, [{ code: 'sessionBudgetExhausted', recoverable: true }]); }
-		const checkpoint = { evidence: [...session.evidence], queries: [...session.queries], proposals: session.proposals.map(proposal => ({ ...proposal })), tasks: structuredClone(session.tasks), plan: session.plan, featureCatalog: session.featureCatalog, featurePlans: session.featurePlans?.slice(), catalogNeedsRefresh: session.catalogNeedsRefresh, audit: session.audit };
-		const auditRevision = scope?.phase === 'audit' ? contentHash(queryState.revision + auditDraftRevision(model)) : undefined;
+		const checkpoint = { evidence: [...session.evidence], queries: [...session.queries], proposals: session.proposals.map(proposal => ({ ...proposal })), tasks: structuredClone(session.tasks), plan: session.plan, featureCatalog: session.featureCatalog, featurePlans: session.featurePlans?.slice(), catalogNeedsRefresh: session.catalogNeedsRefresh, audit: session.audit, partialAudit: session.partialAudit };
+		const auditRevision = scope?.phase === 'audit' ? session.auditInspectionRevision!.revision : undefined;
 		const call: ToolReceipt = { id: callId, fingerprint, tool, turnId: request.turnId, ...(scope ? { checkpoint: scope } : {}), status: 'running', inputBytes: Buffer.byteLength(JSON.stringify(args)), outputBytes: 0 }, started = Date.now();
 		session.calls.push(call); session.usage.toolCalls++; await save(session);
 		const previousBytes = session.usage.readBytes;
 		const recordOutput = (result: DiagramExplorationResult) => {
 			call.outputBytes = Buffer.byteLength(JSON.stringify(result));
-			session.usage.readBytes = previousBytes + call.outputBytes;
+			// A diagnostic receipt can exceed the last remaining byte. Preserve ordinary
+			// accounting, but never emit a counter that cannot be represented exactly.
+			session.usage.readBytes = Math.min(maximumSafeDiagramExplorationBudget.maxReadBytes, previousBytes + call.outputBytes);
 			call.diagnostics = result.diagnostics.map(diagnostic => String((diagnostic as { code?: unknown }).code ?? 'toolFailure'));
 			if (call.diagnostics.length) { call.diagnosticDetails = receiptDiagnosticDetails(result.diagnostics); }
 			call.durationMs = Date.now() - started;
@@ -547,7 +690,7 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		try {
 			const diagnostics = argumentDiagnostics(tool, args);
 			const auditCoverage = auditRevision && (tool === 'specsplice_audit_submit' || tool === 'specsplice_audit_inventory') ? auditProgress(session, auditRevision) : undefined;
-			if (!diagnostics.length && tool === 'specsplice_audit_submit' && auditCoverage && (auditCoverage.remainingViewIds.length || !auditCoverage.sourceInspected || !auditCoverage.reuseInspected)) { throw new Error('diagramAuditInspectionIncomplete'); }
+			if (!diagnostics.length && tool === 'specsplice_audit_submit' && (args as AuditSubmitRequest).complete !== false && auditCoverage && (auditCoverage.remainingViewIds.length || !auditCoverage.sourceInspected || !auditCoverage.reuseInspected)) { throw new Error('diagramAuditInspectionIncomplete'); }
 			const beforeId = session.workflow === 'project' ? tool === 'specsplice_model_propose' ? (args as DiagramProposalRequest).supersedes : tool === 'specsplice_view_preview' ? (args as { proposalId: string }).proposalId : undefined : undefined;
 			const taskModel = session.featureWorkflow && !auditing ? stageTaskModel(publishedModel, session) : model;
 			const toolModel = beforeId ? stageTaskModel(publishedModel, session, beforeId) : taskModel;
@@ -556,23 +699,35 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 			if (!diagnostics.length && session.workflow === 'project' && scheduleMandatoryC4Diagrams(stageDiagramProject(publishedModel, allProposals(session)).model, session)) { delete session.audit; }
 			signal?.throwIfAborted();
 			const inspection = auditRevision && !diagnostics.length ? auditReceipt(session, auditRevision, tool, args, data) : undefined;
-			if (auditCoverage && tool === 'specsplice_audit_inventory' && !diagnostics.length) { data = { ...data, inspection: auditCoverage }; }
+			if (auditCoverage && tool === 'specsplice_audit_inventory' && !diagnostics.length) { data = { ...data, inspection: auditCoverage, ...(session.partialAudit && session.partialAudit.revision === auditRevision ? { partialReport: session.partialAudit.report } : {}) }; }
 			const stage = scope && featureStage(session);
 			if (scope && stage && !sameDiagramCheckpoint(stage, scope)) { data = { checkpointComplete: true, ...stage }; }
 			result = structuredClone(envelope(data, diagnostics));
 			if (session.workflow === 'project') { result.semanticRevision = await diagramModelRevision(auditing ? stageDiagramProject(generated.model, session.audit?.proposals ?? []).model : stageTaskModel(publishedModel, session)); }
 			const bytes = Buffer.byteLength(JSON.stringify(result));
-			if (bytes > 128 * 1024 || session.usage.readBytes + bytes > session.budget.maxReadBytes || scope && !auditing && session.usage.readBytes + bytes - scope.readBytes > 512 * 1024) { throw new Error('responseByteBudgetExhausted'); }
+			const responseLimit = Math.min(maxDiagramToolResponseBytes, session.budget.maxReadBytes - session.usage.readBytes, scope && !auditing ? 512 * 1024 - (session.usage.readBytes - scope.readBytes) : Infinity);
+			if (bytes > responseLimit) { throw new Error('responseByteBudgetExhausted'); }
+			if (!diagnostics.length && tool === 'specsplice_project_inspect' && 'exploration' in result.data && request.turnId && (scope?.phase === 'planning' || scope?.phase === 'diagrams') && !(args as { cursor?: string }).cursor &&
+				!session.calls.some(previous => previous.turnId === request.turnId && currentToolName(previous.tool) === tool && previous.status === 'complete' && !previous.diagnostics?.length)) {
+				const excerpts = await reusableCheckpointEvidence(queryState, session, scope, request.turnId, responseLimit - bytes - Buffer.byteLength(',"reusableEvidence":'), signal);
+				if (excerpts.length) { Object.assign((result.data as { exploration: object }).exploration, { reusableEvidence: excerpts }); }
+			}
+			const readEvidence = tool === 'specsplice_source_read' && !diagnostics.length && (data as { evidence?: EvidenceRecord }).evidence;
+			if (readEvidence) {
+				call.sourceRead = { id: readEvidence.id, symbolId: (args as { symbolId?: string }).symbolId };
+			}
 			if (inspection) { call.audit = inspection; }
 			call.status = 'complete';
 			content = recordOutput(result);
 		} catch (error) {
 			Object.assign(session, checkpoint);
 			delete call.audit;
+			delete call.sourceRead;
 			call.status = signal?.aborted ? 'interrupted' : 'complete';
 			const code = error instanceof Error ? error.message : 'toolFailure';
 			const recovery = error instanceof ExplorationSourceRangeError
 				? { range: error.range, action: 'Use these UTF-16 bounds, or omit start/end for an initial bounded read; then follow nextStart and requestedEnd.' }
+				: error instanceof CheckpointProposalError ? { requirement: error.requirement, action: error.requirement }
 				: { action: /^authoredScenario(?:Projection)?Conflict:/.test(code) ? 'Preserve the authored behavior and view binding. Report differences with the code as gaps.' : 'Correct this request or refresh evidence; accepted proposals are preserved.' };
 			result = envelope({}, [{ code, recoverable: true, ...recovery }]);
 			// A rejected call keeps its receipt and usage, without the tool's tentative changes.
@@ -580,17 +735,29 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		}
 		await atomicText(await sessionPath(session.root, session.id), content);
 		return result;
-	});
+	}, signal, request.action === 'open' || request.action === 'tool' || request.action === 'review', onLockWait);
 }
 
-/** Seal the independent report to the exact source and draft set reviewed. */
-async function submitAudit(state: CodeImport, model: SemanticModelV4, session: DiagramExplorationSession, report: CodeDiagramAuditReport) {
-	const { summary, findings } = report;
+interface AuditSubmitRequest extends CodeDiagramAuditReport { complete?: boolean }
+
+/** Checkpoint partial findings or seal the report to the exact source and draft set reviewed. */
+async function submitAudit(state: CodeImport, model: SemanticModelV4, session: DiagramExplorationSession, { summary, findings, complete = true }: AuditSubmitRequest) {
 	if (!summary.trim() || new Set(findings.map(finding => finding.id)).size !== findings.length || findings.some(finding => !finding.id.trim() || !finding.summary.trim() || !finding.recommendation.trim() || !finding.evidenceIds.length)) { throw new Error('invalidDiagramAudit'); }
+	const draftRevision = auditDraftRevision(model), revision = contentHash(state.revision + draftRevision);
+	const previous = session.partialAudit?.revision === revision ? session.partialAudit.report.findings : [];
+	const report: CodeDiagramAuditReport = { summary, findings: [...new Map([...previous, ...findings].map(finding => [finding.id, finding])).values()] };
+	if (report.findings.length > maxDiagramAuditFindings) { throw new Error('diagramAuditFindingLimit'); }
 	const views = new Set(model.views.map(view => view.id));
-	if (findings.some(finding => finding.viewIds.some(id => !views.has(id)))) { throw new Error('unknownAuditView'); }
-	await verifyKnownEvidence(state, session, [...new Set(findings.flatMap(finding => finding.evidenceIds))]);
-	session.audit = { sourceRevision: state.revision, draftRevision: auditDraftRevision(model), report, proposals: [] };
+	if (report.findings.some(finding => finding.viewIds.some(id => !views.has(id)))) { throw new Error('unknownAuditView'); }
+	await verifyKnownEvidence(state, session, [...new Set(report.findings.flatMap(finding => finding.evidenceIds))]);
+	if (!complete) {
+		// Leave room for inventory and its paginated file list when the report is returned on resume.
+		if (Buffer.byteLength(JSON.stringify(report)) > maxDiagramToolResponseBytes / 2) { throw new Error('partialDiagramAuditSizeLimit'); }
+		session.partialAudit = { revision, report };
+		return { partialReport: report, complete: false };
+	}
+	session.audit = { sourceRevision: state.revision, draftRevision, report, proposals: [] };
+	delete session.partialAudit;
 	return { auditReport: report };
 }
 
@@ -645,9 +812,9 @@ interface DiagramModelQuery {
 /** Single and batched lookups share the same scope, evidence checks and page format. */
 async function queryDiagramModel(state: CodeImport, model: SemanticModelV4, session: DiagramExplorationSession, input: DiagramModelQuery, defaultLimit?: number) {
 	if (input.match) {
-		if (input.collection !== 'elements' || input.id || input.relatedTo || input.cursor || input.limit !== undefined) { throw new Error('invalidElementLookup'); }
 		await verifyKnownEvidence(state, session, input.match.evidenceIds ?? []);
-		return lookupDiagramElements(model, input.match, session.evidence);
+		const result = lookupDiagramElements(model, input.match, session.evidence);
+		return input.limit === undefined ? result : { ...result, candidates: result.candidates.slice(0, input.limit) };
 	}
 	const all: { id: string }[] = input.collection === 'elements' ? model.semantics.elements : input.collection === 'relations' ? model.semantics.relations : input.collection === 'views' ? model.views : input.collection === 'scenarios' ? model.foundation.interactions : input.collection === 'ownership' ? model.foundation.ownership : input.collection === 'memberships' ? model.foundation.memberships : input.collection === 'assertions' ? model.foundation.assertions : input.collection === 'evidence' ? session.evidence : input.collection === 'tasks' ? session.tasks : session.proposals.map(entry => ({ id: entry.id, status: entry.status, aliases: entry.aliases, supersededBy: entry.supersededBy ?? null, excludedByPlan: entry.excludedByPlan ?? null, discardedReason: entry.discardedReason ?? null, diagnostics: entry.diagnostics }));
 	const items = all.filter(entry => (!input.id || entry.id === input.id) && (!input.relatedTo || JSON.stringify(entry).includes(JSON.stringify(input.relatedTo))));
@@ -661,7 +828,7 @@ async function dispatchTool(tool: string, value: object, state: CodeImport, mode
 	}
 	if (tool === 'specsplice_audit_diagram') { return auditDiagram(model, value as Parameters<typeof auditDiagram>[1]); }
 	if (tool === 'specsplice_audit_reuse') { return auditReuse(model, value); }
-	if (tool === 'specsplice_audit_submit') { return submitAudit(state, model, session, value as CodeDiagramAuditReport); }
+	if (tool === 'specsplice_audit_submit') { return submitAudit(state, model, session, value as AuditSubmitRequest); }
 	if (tool === 'specsplice_audit_report') { return { auditReport: session.audit?.report, nextFindingId: featureStage(session).nextFindingId }; }
 	if (tool === 'specsplice_audit_repair') { return repairAudit(state, model, session, value as AuditRepairRequest); }
 	if (tool === 'specsplice_project_inspect') {
@@ -678,8 +845,10 @@ async function dispatchTool(tool: string, value: object, state: CodeImport, mode
 		const exploredFiles = new Set(session.evidence.map(entry => entry.file));
 		const c4Gaps = getMandatoryC4Coverage(model);
 		const resume = sessionSummary(session, mandatoryC4Blockers(session, model));
+		const viewKind = bounded && resume.nextTaskId ? session.plan?.items.find(item => item.id === resume.nextTaskId)?.viewKind : undefined;
+		const commandExample = viewKind && diagramViewCommandExamples[viewKind];
 		const exploration = bounded ? checkpointInspection(session, resume, model) : { ...featureSessionSummary(session), plan: resume.plan, tasks: resume.tasks, blockers: resume.batch?.blockers ?? [], budgetStatus: resume.budgetStatus, drafts: resume.proposals.map(proposal => ({ ...proposal, views: proposal.views.map(view => { const value = view as ModelView; return { id: value.id, name: value.name, kind: value.kind, featureId: value.featureId }; }) })) };
-		return { exploration, projectId: state.projectId, proposalGuide: { example: diagramProposalExample, commandKinds: [...commandValidators.keys()] }, viewCapabilities: { catalog: diagramViewCatalog, behavior: ['sequence', 'activity'], descriptiveStates: 'unsupported', viewsPerProposal: 1 }, entrypoints, map, files: explorationPage(files, state.revision, {}, input.cursor, input.limit ?? (bounded ? 15 : undefined)), coverage: { mandatoryC4: { gaps: c4Gaps, complete: !c4Gaps.length }, inventory: { total: files.length, excluded: files.filter(file => file.status === 'excluded').length }, analyzer: explorationCapabilities(state), understanding: { exploredEvidence: session.evidence.length, unexploredFiles: files.filter(file => !exploredFiles.has(file.path)).length, complete: false } }, views: explorationPage(model.views.map(({ id, name, kind, featureId }) => ({ id, name, kind, ...(featureId ? { featureId } : {}) })), contentHash(canonicalJson(model.views)), { collection: 'views', id: null, relatedTo: null }, undefined, 20), budget: session.budget, usage: session.usage };
+		return { exploration, projectId: state.projectId, proposalGuide: { example: diagramProposalExample, commandKinds: [...commandValidators.keys()], ...(commandExample ? { commandExample } : {}) }, viewCapabilities: { catalog: diagramViewCatalog, behavior: ['sequence', 'activity'], descriptiveStates: 'unsupported', viewsPerProposal: 1 }, entrypoints, map, files: explorationPage(files, state.revision, {}, input.cursor, input.limit ?? (bounded ? 15 : undefined)), coverage: { mandatoryC4: { gaps: c4Gaps, complete: !c4Gaps.length }, inventory: { total: files.length, excluded: files.filter(file => file.status === 'excluded').length }, analyzer: explorationCapabilities(state), understanding: { exploredEvidence: session.evidence.length, unexploredFiles: files.filter(file => !exploredFiles.has(file.path)).length, complete: false } }, views: explorationPage(model.views.map(({ id, name, kind, featureId }) => ({ id, name, kind, ...(featureId ? { featureId } : {}) })), contentHash(canonicalJson(model.views)), { collection: 'views', id: null, relatedTo: null }, undefined, 20), budget: session.budget, usage: session.usage };
 	}
 	if (tool === 'specsplice_source_search') {
 		const result = await searchExplorationSource(state, value as Parameters<typeof searchExplorationSource>[1], signal);
@@ -742,13 +911,16 @@ async function dispatchTool(tool: string, value: object, state: CodeImport, mode
 	if (tool === 'specsplice_view_preview') {
 		const input = value as { proposalId: string; cursor?: string; limit?: number }, proposal = session.proposals.find(entry => entry.id === input.proposalId);
 		if (!proposal) { throw new Error('unknownProposal'); }
-		if (proposal.status === 'invalid') { return { proposalId: proposal.id, status: 'invalid', aliases: proposal.aliases, diagnostics: proposal.diagnostics, diff: explorationPage(proposal.patch.map(patch => ({ collection: patch.collection, id: patch.id, before: patch.before === null ? null : JSON.parse(patch.before), after: patch.value })), proposal.fingerprint, { proposalId: proposal.id }, input.cursor, input.limit ?? 12) }; }
+		const activeTask = session.featureWorkflow ? session.tasks.find(task => task.id === featureStage(session).nextTaskId) : undefined;
+		const activeItem = session.plan?.items.find(item => item.id === activeTask?.id);
+		const unrelated = activeTask && activeItem?.requiredC4 && activeTask.proposalId !== proposal.id ? { checkpoint: { countsForActiveTask: false, ...checkpointRequiredAction(activeTask, session.proposals.find(entry => entry.id === activeTask.proposalId)) } } : {};
+		if (proposal.status === 'invalid') { return { proposalId: proposal.id, status: 'invalid', aliases: proposal.aliases, diagnostics: proposal.diagnostics, diff: explorationPage(proposal.patch.map(patch => ({ collection: patch.collection, id: patch.id, before: patch.before === null ? null : JSON.parse(patch.before), after: patch.value })), proposal.fingerprint, { proposalId: proposal.id }, input.cursor, input.limit ?? 12), ...unrelated }; }
 		await verifyProposal(state, session, proposal);
 		const candidate = proposal.status === 'applied' ? model : applyDiagramProposal(model, proposal);
 		const preview = await previewDiagramProposal(state, candidate, session, proposal, input);
-		const task = session.featureWorkflow ? session.tasks.find(task => task.id === featureStage(session).nextTaskId && task.status === 'running' && task.proposalId === proposal.id) : undefined;
+		const task = activeTask?.status === 'running' && activeTask.proposalId === proposal.id ? activeTask : undefined;
 		if (task && preview.views.length && preview.views.every(view => view.readiness.reviewable && !view.quality.some(diagnostic => diagnostic.severity === 'error'))) { task.previewedProposalId = proposal.id; }
-		return preview;
+		return { ...preview, ...unrelated };
 	}
 	if (tool === 'specsplice_feature_catalog') { return (await saveFeatureCatalog(state, model, session, (value as { features: DiagramFeature[] }).features))!; }
 	if (tool === 'specsplice_diagram_plan') {
@@ -779,11 +951,18 @@ async function dispatchTool(tool: string, value: object, state: CodeImport, mode
 			if (['running', 'ready'].includes(task.status) && [...item.dependsOn, ...(item.parentId ? [item.parentId] : [])].some(id => !session.tasks.some(task => task.id === id && ['ready', 'applied'].includes(task.status)))) { throw new Error('plannedDependencyNotReady'); }
 			if (task.status === 'ready') {
 				const proposal = projectDrafts(session.proposals).find(entry => entry.id === task.proposalId);
-				if (!proposal || proposal.status !== 'ready' || !proposal.patch.some(patch => patch.collection === 'views' && (patch.value as { kind?: string; name?: string } | null)?.kind === item.viewKind && (patch.value as { name?: string }).name === item.name)) { throw new Error('plannedProposalNotReady'); }
+				if (!proposal || proposal.status !== 'ready' || !proposal.patch.some(patch => patch.collection === 'views' && (patch.value as { kind?: string; name?: string } | null)?.kind === item.viewKind && (patch.value as { name?: string }).name === item.name)) {
+					if (item.requiredC4) { throw new CheckpointProposalError('plannedProposalNotReady', 'Prepare a ready proposal linked to this task with the planned view name and kind. Reuse the canonical view ID, not another task’s proposal.'); }
+					throw new Error('plannedProposalNotReady');
+				}
 				if (item.requiredC4 && !session.featureWorkflow) { validateFeatureProposal(model, session.featureCatalog ?? { revision: '', features: [] }, item, proposal); }
 				if (session.featureWorkflow) {
 					await verifyProposal(state, session, proposal);
-					validateFeatureProposal(model, session.featureCatalog!, item, proposal);
+					try { validateFeatureProposal(model, session.featureCatalog!, item, proposal); }
+					catch (error) {
+						if (error instanceof Error && (item.viewKind === 'c4Container' || item.viewKind === 'c4Component')) { throw new CheckpointProposalError(error.message, `Repair this task’s linked proposal with a fresh proposalId and supersedes ${proposal.id}. Preserve canonical IDs and correct the C4 subject, ownership and coverage before previewing.`); }
+						throw error;
+					}
 					const features = session.featureCatalog!.features;
 					const feature = features.find(feature => feature.id === item.featureId);
 					if (feature && !feature.elementId) {

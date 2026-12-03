@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, stat } from 'node:fs/
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { defaultProjectDiagramExplorationBudget, getProjectDiagramExplorationBudget, isDiagramExplorationBudget, maximumDiagramExplorationBudget, minimumDiagramExplorationBudget, projectDiagramBudgetPresets, type DiagramExplorationBudget } from '../../../src/vs/workbench/contrib/specsplice/common/diagramExplorationBudget.ts';
+import { defaultProjectDiagramExplorationBudget, getProjectDiagramExplorationBudget, isDiagramExplorationBudget, maximumSafeDiagramExplorationBudget, minimumDiagramExplorationBudget, projectDiagramBudgetPresets, type DiagramExplorationBudget } from '../../../src/vs/workbench/contrib/specsplice/common/diagramExplorationBudget.ts';
 import type { SemanticModelV4 } from '../../../src/vs/workbench/contrib/specsplice/common/modelTypes.ts';
 const { executeDiagramExploration, readExplorationSession } = await import('../diagramSession.ts');
 const { createCodeEngine } = await import('../../runtime/nativeHost.ts');
@@ -56,6 +56,42 @@ test('source inventory is immediately usable, paginated and separated from under
 	const continuation = await f.tool('specsplice_source_read', { file: body.data.evidence.file, revision: body.data.evidence.revision, start: body.data.nextStart, end: body.data.requestedEnd });
 	assert.match(body.data.text + continuation.data.text, /limits == null.*PutObject/);
 	assert.equal((await f.tool('specsplice_code_references', { symbolId: search.data.page.items[0].symbolId, direction: 'outgoing' })).data.availability, 'unsupported');
+});
+
+test('oversized source page requests preserve the bounded evidence, continuation and revision checks', async t => {
+	const content = '😀'.repeat(11000);
+	const f = await fixture(t, { 'src/server.mjs': source, 'README.md': content });
+	const args = { file: 'README.md', revision: contentHash(content), start: 5, end: content.length - 1 };
+	const read = async extra => f.tool('specsplice_source_read', { ...args, ...extra });
+	const capped = await read({ maxChars: 20000 }), explicit = await read({ maxChars: 16384 });
+	assert.deepEqual(capped.diagnostics, []);
+	assert.deepEqual(capped.data, explicit.data);
+	assert.deepEqual([capped.data.evidence.start, capped.data.evidence.end, capped.data.nextStart, capped.data.requestedEnd, capped.data.truncated], [5, 16389, 16389, args.end, true]);
+	const continuation = await read({ start: capped.data.nextStart, maxChars: 20000 });
+	assert.deepEqual([continuation.diagnostics, continuation.data.nextStart, capped.data.text + continuation.data.text], [[], null, content.slice(args.start, args.end)]);
+	assert.equal((await read({ maxChars: 20000, revision: 'stale' })).diagnostics[0].code, 'staleEvidenceRevision');
+	assert.equal((await read({ maxChars: 0 })).diagnostics[0].code, 'invalidToolArguments');
+});
+
+test('single and batched element matches support limits without resolving ambiguous candidates', async t => {
+	const f = await fixture(t);
+	const { id, name } = JSON.parse(await readFile(f.context.model, 'utf8'));
+	const model: SemanticModelV4 = {
+		version: 5, id, name,
+		semantics: { elements: [{ id: 'left', name: 'Orders', kind: 'component' }, { id: 'right', name: 'Orders', kind: 'resource' }], relations: [] },
+		views: [], codeMappings: [], verifications: [], foundation: emptyFoundation()
+	};
+	await writeFile(f.context.model, JSON.stringify(model));
+	const match = { collection: 'elements', match: { name: 'Orders' }, limit: 1 };
+	const single = await f.tool('specsplice_model_query', match);
+	const batch = await f.tool('specsplice_model_query_batch', { queries: [match] });
+	assert.deepEqual([single.diagnostics, batch.diagnostics, batch.data.results], [[], [], [single.data]]);
+	assert.deepEqual([single.data.status, single.data.total, single.data.candidates.map(item => item.id)], ['ambiguous', 2, ['left']]);
+	const conflicts = await f.tool('specsplice_model_query_batch', { queries: [match, { ...match, id: 'right' }, { ...match, collection: 'views' }] });
+	assert.deepEqual(conflicts.diagnostics.map(item => [item.code, item.field]), [['invalidElementLookup', '/queries/1/id'], ['invalidElementLookup', '/queries/2/collection']]);
+	assert.match(conflicts.diagnostics[0].requirement, /inside match/);
+	const stale = await f.tool('specsplice_model_query', { ...match, match: { name: 'Orders', evidenceIds: ['invented'] } });
+	assert.equal(stale.diagnostics[0].code, 'missingEvidence');
 });
 
 test('inspection omits excluded files from entrypoints and masks their internal revisions', async t => {
@@ -120,7 +156,7 @@ test('a session near its storage limit stays readable and rolls back an oversize
 	const prior = { fingerprint: 'fixture', tool: 'specsplice_model_propose', status: 'complete' as const, inputBytes: 2, outputBytes: diagnostic.length, diagnostics: [diagnostic] };
 	const count = Math.floor((limit - 8192) / Buffer.byteLength(JSON.stringify({ ...prior, id: '00000' }) + ','));
 	session.calls = Array.from({ length: count }, (_, index) => ({ ...prior, id: String(index).padStart(5, '0') }));
-	session.budget = { ...maximumDiagramExplorationBudget };
+	session.budget = { ...maximumSafeDiagramExplorationBudget };
 	session.usage.toolCalls = count;
 	session.usage.readBytes = count * prior.outputBytes;
 	await writeFile(path, JSON.stringify(session));
@@ -165,15 +201,23 @@ test('new project sessions use the standard budget and existing sessions retain 
 		{ maxToolCalls: 800, maxReadBytes: 16 * 1024 * 1024, maxDurationMs: 180 * 60_000, maxModelTurns: 64 },
 		projectDiagramBudgetPresets.compact
 	]);
-	assert.ok(isDiagramExplorationBudget(minimumDiagramExplorationBudget) && isDiagramExplorationBudget(maximumDiagramExplorationBudget));
+	assert.ok(isDiagramExplorationBudget(minimumDiagramExplorationBudget) && isDiagramExplorationBudget(maximumSafeDiagramExplorationBudget));
 	const configured = getProjectDiagramExplorationBudget(projectDiagramBudgetPresets.compact);
 	assert.deepEqual(configured, projectDiagramBudgetPresets.compact);
 	assert.notEqual(configured, projectDiagramBudgetPresets.compact);
-	const maximum = await open(maximumDiagramExplorationBudget);
-	assert.equal(maximum.data.budget.maxToolCalls, 10_000);
-	const invalid = { ...defaultProjectDiagramExplorationBudget, maxToolCalls: 10_001 };
-	assert.deepEqual(getProjectDiagramExplorationBudget(invalid), defaultProjectDiagramExplorationBudget);
-	await assert.rejects(open(invalid), /invalidSessionBudget/);
+	const large = { maxToolCalls: 250_000, maxReadBytes: 128 * 1024 * 1024, maxDurationMs: 30 * 24 * 60 * 60_000, maxModelTurns: 2_000 };
+	assert.deepEqual(getProjectDiagramExplorationBudget(large), large);
+	const openedLarge = await open(large);
+	assert.deepEqual([openedLarge.data.budget, (await open(undefined, openedLarge.sessionId)).data.budget], [large, large]);
+	assert.deepEqual((await open(maximumSafeDiagramExplorationBudget)).data.budget, maximumSafeDiagramExplorationBudget);
+	assert.deepEqual(projectDiagramBudgetPresets.large, { maxToolCalls: 10_000, maxReadBytes: 32 * 1024 * 1024, maxDurationMs: 360 * 60_000, maxModelTurns: 100 });
+	for (const key of Object.keys(maximumSafeDiagramExplorationBudget) as (keyof DiagramExplorationBudget)[]) {
+		for (const value of [minimumDiagramExplorationBudget[key] - 1, 10_000.5, Number.MAX_SAFE_INTEGER + 1, NaN, Infinity]) {
+			const invalid = { ...defaultProjectDiagramExplorationBudget, [key]: value };
+			assert.deepEqual(getProjectDiagramExplorationBudget(invalid), defaultProjectDiagramExplorationBudget);
+			await assert.rejects(open(invalid), /invalidSessionBudget/);
+		}
+	}
 });
 
 test('session budget increases keep evidence and IDs; tool calls are not model inferences', async t => {
@@ -214,7 +258,7 @@ test('atomic budget increments retain consumed usage and preserve the existing w
 
 	const time = await increase({ ...zero, maxDurationMs: 30 * 60_000 });
 	assert.deepEqual([time.data.budget.maxDurationMs, time.data.budgetStatus.exhausted, time.data.usage], [30 * 60_000, [], expired.usage]);
-	const increment = Math.floor((maximumDiagramExplorationBudget.maxToolCalls - after.budget.maxToolCalls) / 2) + 1;
+	const increment = Math.floor((maximumSafeDiagramExplorationBudget.maxToolCalls - after.budget.maxToolCalls) / 2) + 1;
 	const results = await Promise.allSettled([increase({ ...zero, maxToolCalls: increment }), increase({ ...zero, maxToolCalls: increment })]);
 	assert.deepEqual(results.map(result => result.status).sort(), ['fulfilled', 'rejected']);
 	assert.match(results.find(result => result.status === 'rejected')!.reason.message, /sessionBudgetIncreaseExceedsLimit/);
@@ -222,6 +266,39 @@ test('atomic budget increments retain consumed usage and preserve the existing w
 	assert.deepEqual([final.budget, final.created, final.usage], [
 		{ ...time.data.budget, maxToolCalls: after.budget.maxToolCalls + increment }, time.data.budgetWindow.started, expired.usage
 	]);
+});
+
+test('all four session budgets can grow beyond the former caps and reject unsafe increments atomically', async t => {
+	const f = await fixture(t);
+	await f.tool('specsplice_project_inspect', {}, { turnId: 'first-turn' });
+	const before = await readExplorationSession(f.root, f.opened.sessionId);
+	const increase = (budgetIncrease: DiagramExplorationBudget) => executeDiagramExploration(f.context.snapshot, { action: 'budget', sessionId: before.id, budgetIncrease });
+	const large = { maxToolCalls: 250_000, maxReadBytes: 128 * 1024 * 1024, maxDurationMs: 30 * 24 * 60 * 60_000, maxModelTurns: 2_000 };
+	const expanded = await increase(large);
+	const after = await readExplorationSession(f.root, before.id);
+	assert.deepEqual([after.usage, after.proposals, after.evidence, expanded.data.budget], [before.usage, before.proposals, before.evidence, after.budget]);
+	assert.deepEqual([after.budget.maxToolCalls, after.budget.maxReadBytes, after.budget.maxModelTurns], [before.budget.maxToolCalls + large.maxToolCalls, before.budget.maxReadBytes + large.maxReadBytes, before.budget.maxModelTurns + large.maxModelTurns]);
+	assert.ok(after.budget.maxDurationMs >= large.maxDurationMs && after.budget.maxDurationMs <= large.maxDurationMs + before.budget.maxDurationMs);
+	const zero = { maxToolCalls: 0, maxReadBytes: 0, maxDurationMs: 0, maxModelTurns: 0 };
+	for (const key of Object.keys(maximumSafeDiagramExplorationBudget) as (keyof DiagramExplorationBudget)[]) {
+		// Capacity overflow is rejected under the lock, including when other fields are valid.
+		await assert.rejects(increase({ ...zero, maxToolCalls: 1, [key]: Number.MAX_SAFE_INTEGER }), /sessionBudgetIncreaseExceedsLimit/);
+		for (const invalid of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+			await assert.rejects(increase({ ...zero, maxToolCalls: 1, [key]: invalid }), /invalidSessionBudgetIncrease/);
+		}
+	}
+	assert.deepEqual(await readExplorationSession(f.root, before.id), after);
+});
+
+test('diagnostic receipts do not overflow the byte counter at its representational limit', async t => {
+	const f = await fixture(t);
+	const session = await readExplorationSession(f.root, f.opened.sessionId);
+	session.budget.maxReadBytes = Number.MAX_SAFE_INTEGER;
+	session.usage.readBytes = Number.MAX_SAFE_INTEGER - 1;
+	await atomicJson(join(f.root, '.ordito', 'exploration', `${session.id}.json`), session);
+	assert.equal((await f.tool('specsplice_project_inspect', {})).diagnostics[0].code, 'responseByteBudgetExhausted');
+	assert.equal((await readExplorationSession(f.root, session.id)).usage.readBytes, Number.MAX_SAFE_INTEGER);
+	assert.equal((await f.tool('specsplice_project_inspect', {})).diagnostics[0].code, 'sessionBudgetExhausted');
 });
 
 test('malformed union commands get actionable diagnostics and consume the persisted tool budget', async t => {
