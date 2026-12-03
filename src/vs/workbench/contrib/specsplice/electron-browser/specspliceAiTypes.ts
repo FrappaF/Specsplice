@@ -29,7 +29,7 @@ export interface ModelBenchmark {
 	models: { candidate: { config: CliConfig; rates?: ModelRates }; eligible: boolean; estimatedConsumption: number | null; cases: { repository?: string; language?: string; direction?: string; passed: boolean; durationMs: number; inputTokens: number | null; outputTokens: number | null }[] }[];
 }
 
-export type SpecspliceAiProject = Pick<SpecspliceProjectService, '_serviceBrand' | 'model' | 'save' | 'saveError' | 'projectRoot' | 'modelUri' | 'activeView' | 'onDidChange' | 'onDidSaveModel' | 'lastSavedChange' | 'acknowledgeCodeUpdate' | 'hasStructuralErrors' | 'revert' | 'editable' | 'error'>;
+export type SpecspliceAiProject = Pick<SpecspliceProjectService, '_serviceBrand' | 'model' | 'modelRevision' | 'save' | 'saveError' | 'projectRoot' | 'modelUri' | 'activeView' | 'onDidChange' | 'onDidSaveModel' | 'lastSavedChange' | 'acknowledgeCodeUpdate' | 'hasStructuralErrors' | 'revert' | 'editable' | 'error'>;
 
 /** Shared execution boundary; each workflow owns its own session and disposables. */
 export interface SpecspliceAiWorkflow {

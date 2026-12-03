@@ -1,21 +1,23 @@
 import { readSemanticDraft, readSemanticModel } from './modelValidation.js';
+import { isSharedSemanticSnapshot } from './semanticModelService.js';
 import { type ModelView, type SemanticModel } from './modelTypes.js';
 import { acceptsNotationRelation } from './modelNotation.js';
 import { findUnoccupiedDiagramPosition, notationNodeSize } from './diagramLayout.js';
 import { getDiagramGroups, getEditableScenario } from './visualNavigation.js';
 
 export function upgradeVisualModel(model: SemanticModel): SemanticModel {
+	if (model.version !== 2) {
+		if (isSharedSemanticSnapshot(model)) { return structuredClone(model); }
+		return model.version === 4 || model.version === 5 ? readSemanticDraft(model) : readSemanticModel(model);
+	}
 	const candidate = structuredClone(model);
-	if (candidate.version === 2) {
-		candidate.version = 3;
-		for (const group of getDiagramGroups(candidate)) {
-			if (group.featureId) {
-				for (const view of group.views) { view.featureId = group.featureId; }
-			}
+	candidate.version = 3;
+	for (const group of getDiagramGroups(candidate)) {
+		if (group.featureId) {
+			for (const view of group.views) { view.featureId = group.featureId; }
 		}
 	}
-
-	return (candidate.version === 4 || candidate.version === 5) ? readSemanticDraft(candidate) : readSemanticModel(candidate);
+	return readSemanticModel(candidate);
 }
 
 export function getDeletionImpact(model: SemanticModel, id: string) {

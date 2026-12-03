@@ -9,6 +9,23 @@ const { getSequenceDiagram } = await import('../../src/vs/workbench/contrib/spec
 const create = () => applyVisualEdit(checkoutModel, { kind: 'diagram', id: 'sequence', name: 'Checkout · Sequence', viewKind: 'sequence', featureId: 'purchase' });
 const diagram = model => model.views.find(view => view.id === 'sequence');
 
+const { scenarioLayers, scenarioReachability } = await import('../../src/vs/workbench/contrib/specsplice/common/modelScenario.ts');
+
+test('partial-order layers preserve peer declaration order, skip foreign steps and detect cycles', () => {
+	const scenario = {
+		occurrenceIds: ['d', 'c', 'a', 'b', 'a'],
+		description: { order: [
+			{ before: 'a', after: 'c' }, { before: 'b', after: 'd' }, { before: 'a', after: 'c' },
+			{ before: 'outside', after: 'a' }, { before: 'd', after: 'outside' }
+		] }
+	};
+	assert.deepEqual(scenarioLayers(scenario), [['a', 'b'], ['d', 'c']]);
+	assert.deepEqual(scenarioReachability(scenario).get('b'), new Set(['d', 'outside', 'a', 'c']));
+	scenario.description.order.push({ before: 'c', after: 'a' });
+	assert.deepEqual(scenarioLayers(scenario), []);
+	assert.deepEqual(scenarioReachability(scenario).get('a'), new Set(['a', 'c']));
+});
+
 test('existing interactions include their endpoints once and follow view order rather than global relation order', () => {
 	let model = create();
 	for (const id of ['confirm-order', 'checkout-confirm', 'confirm-cart', 'confirm-order']) {

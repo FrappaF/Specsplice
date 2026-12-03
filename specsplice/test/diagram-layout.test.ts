@@ -4,6 +4,8 @@ import type { DiagramBox, DiagramPoint } from '../../src/vs/workbench/contrib/sp
 import type { ModelView, SemanticElement, SemanticModel, SemanticRelation } from '../../src/vs/workbench/contrib/specsplice/common/modelTypes.ts';
 import '../scripts/source-loader.mjs';
 const { arrangeDiagram, diagramNodeWidth, diagramNodeHeight, notationBoundaries, notationGroupMembers, notationNodeSize } = await import('../../src/vs/workbench/contrib/specsplice/common/diagramLayout.ts');
+const { getCanvasGeometry } = await import('../../src/vs/workbench/contrib/specsplice/common/diagramGeometry.ts');
+const { SemanticModelService } = await import('../../src/vs/workbench/contrib/specsplice/common/semanticModelService.ts');
 const { routeDiagramConnections } = await import('../../src/vs/workbench/contrib/specsplice/common/diagramRouting.ts');
 const { applyVisualEdit } = await import('../../src/vs/workbench/contrib/specsplice/common/visualEditing.ts');
 
@@ -25,6 +27,28 @@ function fixture(count) {
 	const view = { id: 'view', kind: 'structure', name: 'Structure', nodes: elements.map(element => ({ elementId: element.id, x: 0, y: 0 })), relationIds: relations.map(relation => relation.id) };
 	return { version: 3, id: 'layout', name: 'Layout', semantics: { elements, relations }, views: [view, { ...structuredClone(view), id: 'other' }], codeMappings: [], verifications: [] };
 }
+
+test('canvas geometry survives diagram navigation and refreshes after edits to positions and shared elements', () => {
+	const draft = fixture(5);
+	const service = new SemanticModelService(draft);
+	const original = service.getSharedSnapshot();
+	const view = original.views[0];
+	const first = getCanvasGeometry(original, view);
+	getCanvasGeometry(original, original.views[1]);
+	assert.strictEqual(getCanvasGeometry(original, view), first);
+
+	service.setPosition(view.id, 'n00', -400, 180);
+	service.renameElement('n00', 'API');
+	const edited = service.getSharedSnapshot();
+	const refreshed = getCanvasGeometry(edited, edited.views[0]);
+	assert.deepEqual(refreshed.positions.get('n00'), { id: 'n00', outline: undefined, x: -400, y: 180, width: diagramNodeWidth('API'), height: diagramNodeHeight });
+	assert.notDeepEqual(refreshed.connections[0].route, first.connections[0].route);
+
+	const mutable = service.getSnapshot();
+	getCanvasGeometry(mutable, mutable.views[0]);
+	mutable.views[0].nodes[0].x = -800;
+	assert.equal(getCanvasGeometry(mutable, mutable.views[0]).bounds.left, -800);
+});
 
 for (const count of [5, 15, 30]) {
 	test(`layout separates ${count} long-named nodes, including cycles and a disconnected component`, () => {

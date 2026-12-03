@@ -21,6 +21,8 @@ import { DiagramContext, getViewSelectionIds, normalizeDiagramContext, resolveEl
 import { modelProjectProfile } from '../common/modelProfiles.js';
 import { modelTaskIntent } from '../common/modelWorkflow.js';
 import { VSBuffer } from '../../../../base/common/buffer.js';
+import { commonPrefixLength, commonSuffixLength } from '../../../../base/common/strings.js';
+import { Range } from '../../../../editor/common/core/range.js';
 import { generateUuid, isUUID } from '../../../../base/common/uuid.js';
 import { ITextModelService } from '../../../../editor/common/services/resolverService.js';
 import { ITextFileService, IResolvedTextFileEditorModel } from '../../../services/textfile/common/textfiles.js';
@@ -101,6 +103,7 @@ export class SpecspliceProjectService extends Disposable {
 	private readonly modelDisposables = this._register(new DisposableStore());
 	private readonly watchDisposables = this._register(new DisposableStore());
 	private document: IResolvedTextFileEditorModel | undefined;
+	private parsedDocumentVersion: number | undefined;
 	private _saveError: string | undefined;
 	private _saveErrorCause: unknown;
 	private readonly semantics = new SemanticModelService(checkoutModel);
@@ -264,7 +267,8 @@ export class SpecspliceProjectService extends Disposable {
 	get hasStructuralErrors(): boolean { return this._hasStructuralErrors; }
 	get hasDiagramErrors(): boolean { return this._hasDiagramErrors; }
 	get diagnostics(): readonly string[] { return this._diagnostics; }
-	get model() { return this.semantics.getSnapshot(); }
+	get model() { return this.semantics.getSharedSnapshot(); }
+	get modelDiagnostics(): readonly ModelDiagnostic[] { return this.semantics.diagnostics; }
 	get activeView() { if (this.hasDiagramErrors) { return undefined; } return this.section === 'element' || this.section === 'impact' || this.section === 'map' ? undefined : this.model.views.find(view => view.id === this.context.viewId); }
 	get selectedId(): string { return this.section === 'element' || this.section === 'impact' ? this.inspectionId : this.context.selections[this.context.viewId] ?? ''; }
 	get canGoBack(): boolean { return !this.loading && !this.error && !this.hasDiagramErrors && this.navigation.canGo(this.model, -1); }
@@ -591,8 +595,23 @@ export class SpecspliceProjectService extends Disposable {
 	private replaceDocument(next: object): void {
 		if (!this.document) { return; }
 		const text = this.document.textEditorModel;
+		const previous = text.getValue();
+		const eol = text.getEOL();
+		const json = JSON.stringify(next, null, '\t') + '\n';
+		const updated = eol === '\n' ? json : json.replaceAll('\n', eol);
+		if (previous === updated) { return; }
+
+		// Keep unchanged lines out of Monaco's edit events and undo history. Whole-line
+		// boundaries also preserve CRLF and surrogate pairs when labels are renamed.
+		const prefix = commonPrefixLength(previous, updated);
+		const start = prefix ? previous.lastIndexOf('\n', prefix - 1) + 1 : 0;
+		const suffix = Math.min(commonSuffixLength(previous, updated), previous.length - start, updated.length - start);
+		const newline = previous.indexOf('\n', previous.length - suffix);
+		const end = newline < 0 ? previous.length : newline + 1;
+		const range = Range.fromPositions(text.getPositionAt(start), text.getPositionAt(end));
+		const replacement = updated.slice(start, updated.length - (previous.length - end));
 		text.pushStackElement();
-		text.pushEditOperations([], [{ range: text.getFullModelRange(), text: JSON.stringify(next, null, '\t') + '\n' }], () => null);
+		text.pushEditOperations([], [{ range, text: replacement }], () => null);
 		text.pushStackElement();
 	}
 
@@ -610,7 +629,7 @@ export class SpecspliceProjectService extends Disposable {
 		const errors = validateSemanticModel(next).filter(isSpecspliceDiagramBlockingDiagnostic);
 		if (errors.length) {
 			const existing = new Map<string, number>();
-			for (const diagnostic of validateSemanticModel(current).filter(isSpecspliceDiagramBlockingDiagnostic)) {
+			for (const diagnostic of this.modelDiagnostics.filter(isSpecspliceDiagramBlockingDiagnostic)) {
 				const key = diagnosticIdentity(current, diagnostic);
 				existing.set(key, (existing.get(key) ?? 0) + 1);
 			}
@@ -656,7 +675,7 @@ export class SpecspliceProjectService extends Disposable {
 		const model = value.version === 4 || value.version === 5 ? readSemanticDraft(value) : migrateSemanticModel(value).model;
 		if (generation !== this.generation || this.modelUri?.toString() !== resource.toString()) { return; }
 		const delta = this.savedModel ? savedModelChanges(this.savedModel, model) : [];
-		this.savedModel = structuredClone(model);
+		this.savedModel = model;
 		if (!delta.length) { return; }
 		const modelUri = resource.toString();
 		const changes = mergeModelCodeChanges(this.savedChange?.modelUri === modelUri ? this.savedChange.changes : [], delta);
@@ -664,7 +683,7 @@ export class SpecspliceProjectService extends Disposable {
 		if (generation !== this.generation || this.modelUri?.toString() !== modelUri) { return; }
 		if (revision) {
 			const stored: StoredCodeUpdate = { version: 1, revision, changes };
-			this.savedChange = { modelUri, model: structuredClone(model), changes };
+			this.savedChange = { modelUri, model, changes };
 			this.storageService.store(codeUpdateStorageKey(modelUri), JSON.stringify(stored), StorageScope.WORKSPACE, StorageTarget.MACHINE);
 		} else {
 			this.savedChange = undefined;
@@ -764,18 +783,18 @@ export class SpecspliceProjectService extends Disposable {
 			if (value && typeof value === 'object' && Object.hasOwn(value, 'version') && ![1, 2, 3, 4, 5].includes(value.version)) {
 				throw new Error(localize('specsplice.unsupportedModelVersion', "Model version {0} is not supported. Supported model versions are 1, 2, 3, 4 and 5.", String(value.version)));
 			}
-			const draft = value?.version === 4 || value?.version === 5 ? readSemanticDraft(value) : undefined;
-			const result = draft ? { model: draft, diagnostics: validateSemanticModel(draft) } : migrateSemanticModel(value);
-			this.semantics.replace(result.model);
-			this._hasStructuralErrors = result.diagnostics.some(item => item.severity === 'error');
-			this._hasDiagramErrors = result.diagnostics.some(isSpecspliceDiagramBlockingDiagnostic);
-			this.context = normalizeDiagramContext(result.model, this.context);
-			if ((this.section === 'element' || this.section === 'impact') && !result.model.semantics.elements.some(element => element.id === this.inspectionId)) {
+			this.semantics.replace([2, 3, 4, 5].includes(value?.version) ? value : migrateSemanticModel(value).model);
+			const model = this.model, diagnostics = this.modelDiagnostics;
+			this._hasStructuralErrors = diagnostics.some(item => item.severity === 'error');
+			this._hasDiagramErrors = diagnostics.some(isSpecspliceDiagramBlockingDiagnostic);
+			this.context = normalizeDiagramContext(model, this.context);
+			if ((this.section === 'element' || this.section === 'impact') && !model.semantics.elements.some(element => element.id === this.inspectionId)) {
 				this._section = 'diagram';
 				this.inspectionId = '';
 			}
 			this.navigation.replace(this.location);
-			this._diagnostics = result.diagnostics.map(diagnostic => diagnosticMessage(diagnostic, result.model));
+			this._diagnostics = diagnostics.map(diagnostic => diagnosticMessage(diagnostic, model));
+			this.parsedDocumentVersion = document.textEditorModel.getVersionId();
 			this._error = undefined;
 			this._errorCause = undefined;
 		} catch (error) {
@@ -832,7 +851,7 @@ export class SpecspliceProjectService extends Disposable {
 				this.recordingSave = this.recordingSave.then(() => this.recordSavedModel(resource, generation, suggest)).catch(() => { /* Invalid saved drafts cannot request code generation. */ });
 			}));
 			this.readDocument(document);
-			const savedModel = structuredClone(this.model);
+			const savedModel = this.model;
 			this.savedModel = savedModel;
 			this.savedChange = undefined;
 			const savedChange = !this.error ? await this.restoreSavedChange(resource, savedModel) : undefined;
@@ -856,7 +875,8 @@ export class SpecspliceProjectService extends Disposable {
 		if (!this.document?.isResolved() || this.document.textEditorModel.uri.toString() !== resource.toString()) { await this.loadModel(resource); return; }
 		try {
 			const document = await this.textFiles.files.resolve(resource, { reload: { async: false } });
-			if (generation === this.generation && document === this.document && document.isResolved() && !document.isDirty()) { this.readDocument(document); }
+			if (generation === this.generation && document === this.document && document.isResolved()
+				&& (this.error || this.parsedDocumentVersion !== document.textEditorModel.getVersionId()) && !document.isDirty()) { this.readDocument(document); }
 		} catch (error) {
 			if (generation !== this.generation || this.document?.isDirty()) { return; }
 			this._errorCause = error;

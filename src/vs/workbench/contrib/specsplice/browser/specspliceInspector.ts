@@ -9,7 +9,7 @@ import { specificationEditors } from './specspliceSpecificationContent.js';
 import { readinessDiagnosticMessage, readinessEditor } from './specspliceDiagnostics.js';
 import { SpecspliceProjectService } from './specspliceProjectService.js';
 import { renderBlueprintDetails, renderBlueprintOperation } from './specspliceBlueprintDetails.js';
-import { getEditableScenario, getProjectedInteraction, getViewSelectionIds } from '../common/visualNavigation.js';
+import { getEditableScenario, getElementViews, getNavigationElements, getProjectedInteraction } from '../common/visualNavigation.js';
 import { getScenarioStepSiblings } from '../common/visualEditScenario.js';
 import { specspliceInteractionRows } from './specspliceInteractionContent.js';
 import { SpecspliceControls } from './specspliceControls.js';
@@ -114,10 +114,10 @@ export class SpecspliceInspector {
 		const tabHost = dom.append(detail, dom.$('div.specsplice-inspector-tabs'));
 		const tabs = this.controls.tabs(tabHost, 'element-inspector', [
 			{ id: 'properties', label: localize('specsplice.properties', "Properties") },
-			{ id: 'behavior', label: localize('specsplice.inspector.behavior', "Behavior") },
-			{ id: 'architecture', label: localize('specsplice.properties.architecture', "Architecture") }
+			{ id: 'behavior', label: localize('specsplice.inspector.behavior', "Behavior"), render: panel => this.renderBehavior(panel, model, element) },
+			{ id: 'architecture', label: localize('specsplice.properties.architecture', "Architecture"), render: panel => this.renderElementArchitecture(panel, model, element, ownerName ?? ownerId, view, !!interaction, !!scenario) }
 		]);
-		const properties = tabs.panels.get('properties')!, behavior = tabs.panels.get('behavior')!, architecture = tabs.panels.get('architecture')!;
+		const properties = tabs.panels.get('properties')!;
 		for (const panel of tabs.panels.values()) { panel.classList.add('specsplice-inspector-tab-content'); }
 		const canRemoveFromView = !!view && (!interaction || !!scenario) && view.subjectId !== element.id
 			&& (scenario ? scenario.description.participantIds.includes(element.id) : view.nodes.some(node => node.elementId === element.id));
@@ -136,40 +136,6 @@ export class SpecspliceInspector {
 		if (element.details?.technology) { this.menu.info(properties, localize('specsplice.notation.technology', "Technology"), element.details.technology, Codicon.code); }
 		if (element.details?.environment) { this.menu.info(properties, localize('specsplice.notation.environment', "Environment"), element.details.environment, Codicon.symbolProperty); }
 		this.renderMembers(properties, element, model);
-		this.renderBehavior(behavior, model, element);
-		if (this.project.editable) {
-			if (model.version === 4 || model.version === 5) { this.menu.action(architecture, localize('specsplice.blueprint.edit', "Edit Blueprint"), () => this.commandService.executeCommand('specsplice.blueprint', element.id), { icon: Codicon.edit, emphasis: 'primary' }); }
-			else { this.menu.action(architecture, localize('specsplice.notation.parent', "Change Boundary or Parent"), () => this.commandService.executeCommand('specsplice.parent', element.id), { icon: Codicon.organization, emphasis: 'primary' }); }
-		}
-		this.menu.info(architecture, localize('specsplice.inspector.parent', "Boundary / Parent"), ownerName ?? ownerId ?? localize('specsplice.inspector.noParent', "Not Declared"), Codicon.organization);
-		if (model.version === 4 || model.version === 5) {
-			if (this.project.editable) {
-				const edit = this.menu.disclosure(architecture, localize('specsplice.inspector.editArchitecture', "Edit Architecture"), `element-architecture:${element.id}`, { icon: Codicon.edit });
-				for (const property of specificationEditors(model, element.id)) { this.menu.action(edit, property.label, () => this.commandService.executeCommand('specsplice.blueprint', element.id, property.mode), { id: `property:${property.mode}:${element.id}`, icon: Codicon.edit }); }
-			}
-			const generation = this.menu.disclosure(architecture, localize('specsplice.properties.generation', "Code Generation"), `element-generation:${element.id}`, { icon: Codicon.code });
-			if (this.project.editable) {
-				this.menu.action(generation, localize('specsplice.predicate.edit', "Edit Pure Predicate"), () => this.commandService.executeCommand('specsplice.predicate', element.id), { icon: Codicon.symbolMethod });
-				this.menu.action(generation, localize('specsplice.task.preview', "Structural AI Context Preview"), () => this.commandService.executeCommand('specsplice.prepareStructuralContext'), { icon: Codicon.search });
-			}
-			if (this.project.taskPreview) { renderModelTaskPreview(generation, this.project.taskPreview, this.controls); }
-			for (const diagnostic of this.project.readiness(element.id).diagnostics) {
-				const label = readinessDiagnosticMessage(model, diagnostic);
-				if (this.project.editable) {
-					const route = readinessEditor(diagnostic);
-					this.menu.action(generation, label, () => this.commandService.executeCommand(route.command, diagnostic.object?.id ?? element.id, route.mode), { id: `readiness:${diagnostic.code}:${diagnostic.object?.id}:${diagnostic.field}`, icon: Codicon.warning });
-				} else { this.host.paragraph(generation, label); }
-			}
-			if (this.project.editable) {
-				const technical = this.menu.disclosure(architecture, localize('specsplice.properties.technical', "Technical Details"), `element-technical:${element.id}`, { icon: Codicon.fileCode });
-				this.menu.action(technical, localize('specsplice.openModelSource', "Edit Model Specification"), () => this.commandService.executeCommand('specsplice.openModelSource'), { icon: Codicon.fileCode });
-			}
-			renderBlueprintDetails(architecture, model, element.id, this.controls, (viewId, elementId) => { this.project.showDiagram(viewId); this.project.selectElement(elementId); }, id => this.project.inspectElement(id));
-		}
-		const relations = model.semantics.relations.filter(relation => relation.from === element.id || relation.to === element.id);
-		const relationships = this.menu.section(architecture, localize('specsplice.inspector.relationships', "Relationships"), { compact: true });
-		if (!relations.length) { dom.append(relationships, dom.$('p.specsplice-inspector-empty')).textContent = localize('specsplice.inspector.noRelationships', "No relationships declared."); }
-		for (const relation of relations) { this.renderElementRelation(relationships, model, element, relation, view, !!interaction, !!scenario); }
 		const footer = dom.append(detail, dom.$('footer.specsplice-inspector-footer'));
 		const explore = this.menu.section(footer, localize('specsplice.inspector.explore', "Explore"), { compact: true });
 		if (this.code.context) { this.menu.action(explore, localize('specsplice.openSource', "Open Source"), () => this.code.inspect(element.id), { id: `source:${element.id}`, kind: 'navigation', icon: Codicon.goToFile }).disabled = this.code.busy; }
@@ -182,7 +148,7 @@ export class SpecspliceInspector {
 		if (this.project.editable && this.host.beginConnection && view && !interaction && (view.kind !== 'state' || element.kind === 'state')) {
 			this.menu.action(footer, localize('specsplice.inspector.createOnCanvas', "Create Relationship on Canvas…"), () => this.host.beginConnection?.(element.id), { id: `canvas-connect:${element.id}`, icon: Codicon.link, description: localize('specsplice.inspector.createOnCanvasHelp', "Choose the target directly in the diagram") });
 		}
-		const views = model.views.filter(candidate => getViewSelectionIds(model, candidate).includes(element.id));
+		const views = getElementViews(model, element.id);
 		if (views.length) {
 			const perspectives = this.menu.disclosure(footer, localize('specsplice.elementViews', "Diagrams Containing This Element"), `element-views:${element.id}`, { icon: Codicon.graph });
 			for (const candidate of views) { this.menu.action(perspectives, candidate.name, () => this.host.revealElement(element.id, candidate.id), { id: `element-view:${candidate.id}`, kind: 'navigation', current: candidate.id === view?.id, icon: diagramIcon(candidate.kind) }); }
@@ -217,6 +183,45 @@ export class SpecspliceInspector {
 			const danger = this.menu.section(manage, localize('specsplice.inspector.deleteFromSystem', "Delete from System"), { tone: 'danger', compact: true, description: localize('specsplice.inspector.deleteElementHelp', "Affects every diagram containing this element.") });
 			this.menu.action(danger, localize('specsplice.deleteElement', "Delete Element"), () => this.commandService.executeCommand('specsplice.deleteElement'), { kind: 'destructive', icon: Codicon.trash });
 		}
+	}
+
+	private renderElementArchitecture(architecture: HTMLElement, model: SemanticModel, element: SemanticElement, owner: string | undefined, view: ModelView | undefined, interaction: boolean, scenario: boolean): void {
+		if (this.project.editable) {
+			if (model.version === 4 || model.version === 5) { this.menu.action(architecture, localize('specsplice.blueprint.edit', "Edit Blueprint"), () => this.commandService.executeCommand('specsplice.blueprint', element.id), { icon: Codicon.edit, emphasis: 'primary' }); }
+			else { this.menu.action(architecture, localize('specsplice.notation.parent', "Change Boundary or Parent"), () => this.commandService.executeCommand('specsplice.parent', element.id), { icon: Codicon.organization, emphasis: 'primary' }); }
+		}
+		this.menu.info(architecture, localize('specsplice.inspector.parent', "Boundary / Parent"), owner ?? localize('specsplice.inspector.noParent', "Not Declared"), Codicon.organization);
+		if (model.version === 4 || model.version === 5) {
+			if (this.project.editable) {
+				const edit = this.menu.disclosure(architecture, localize('specsplice.inspector.editArchitecture', "Edit Architecture"), `element-architecture:${element.id}`, { icon: Codicon.edit });
+				for (const property of specificationEditors(model, element.id)) { this.menu.action(edit, property.label, () => this.commandService.executeCommand('specsplice.blueprint', element.id, property.mode), { id: `property:${property.mode}:${element.id}`, icon: Codicon.edit }); }
+			}
+			const generation = this.menu.disclosure(architecture, localize('specsplice.properties.generation', "Code Generation"), `element-generation:${element.id}`, { icon: Codicon.code });
+			if (this.project.editable) {
+				this.menu.action(generation, localize('specsplice.predicate.edit', "Edit Pure Predicate"), () => this.commandService.executeCommand('specsplice.predicate', element.id), { icon: Codicon.symbolMethod });
+				this.menu.action(generation, localize('specsplice.task.preview', "Structural AI Context Preview"), () => this.commandService.executeCommand('specsplice.prepareStructuralContext'), { icon: Codicon.search });
+			}
+			const readiness = this.project.readiness(element.id);
+			this.controls.renderOnOpen(generation, () => {
+				if (this.project.taskPreview) { renderModelTaskPreview(generation, this.project.taskPreview, this.controls); }
+				for (const diagnostic of readiness.diagnostics) {
+					const label = readinessDiagnosticMessage(model, diagnostic);
+					if (this.project.editable) {
+						const route = readinessEditor(diagnostic);
+						this.menu.action(generation, label, () => this.commandService.executeCommand(route.command, diagnostic.object?.id ?? element.id, route.mode), { id: `readiness:${diagnostic.code}:${diagnostic.object?.id}:${diagnostic.field}`, icon: Codicon.warning });
+					} else { this.host.paragraph(generation, label); }
+				}
+			});
+			if (this.project.editable) {
+				const technical = this.menu.disclosure(architecture, localize('specsplice.properties.technical', "Technical Details"), `element-technical:${element.id}`, { icon: Codicon.fileCode });
+				this.menu.action(technical, localize('specsplice.openModelSource', "Edit Model Specification"), () => this.commandService.executeCommand('specsplice.openModelSource'), { icon: Codicon.fileCode });
+			}
+			renderBlueprintDetails(architecture, model, element.id, this.controls, (viewId, elementId) => { this.project.showDiagram(viewId); this.project.selectElement(elementId); }, id => this.project.inspectElement(id), readiness);
+		}
+		const relations = model.semantics.relations.filter(relation => relation.from === element.id || relation.to === element.id);
+		const relationships = this.menu.section(architecture, localize('specsplice.inspector.relationships', "Relationships"), { compact: true });
+		if (!relations.length) { dom.append(relationships, dom.$('p.specsplice-inspector-empty')).textContent = localize('specsplice.inspector.noRelationships', "No relationships declared."); }
+		for (const relation of relations) { this.renderElementRelation(relationships, model, element, relation, view, interaction, scenario); }
 	}
 
 	private manage(parent: HTMLElement, id: string, label: string): HTMLElement {
@@ -284,7 +289,8 @@ export class SpecspliceInspector {
 	}
 
 	private renderElementRelation(parent: HTMLElement, model: SemanticModel, element: SemanticElement, relation: SemanticRelation, view: ModelView | undefined, interaction: boolean, scenario: boolean): void {
-		const from = model.semantics.elements.find(element => element.id === relation.from)!, to = model.semantics.elements.find(element => element.id === relation.to)!;
+		const elements = getNavigationElements(model);
+		const from = elements.get(relation.from)!, to = elements.get(relation.to)!;
 		const label = localize('specsplice.relation', "{0} → {1}: {2}", from.name, to.name, relation.name || relation.kind);
 		const detail = this.menu.disclosure(parent, relation.name || relationLabels[relation.kind], `relation-actions:${relation.id}`, { icon: Codicon.link, description: localize('specsplice.inspector.relationEndpoints', "{0} → {1}", from.name, to.name) });
 		if (this.project.editable) {
@@ -334,7 +340,8 @@ export class SpecspliceInspector {
 		]);
 		const properties = tabs.panels.get('properties')!, behavior = tabs.panels.get('behavior')!, architecture = tabs.panels.get('architecture')!;
 		for (const panel of tabs.panels.values()) { panel.classList.add('specsplice-inspector-tab-content'); }
-		const from = model.semantics.elements.find(element => element.id === relation.from)!, to = model.semantics.elements.find(element => element.id === relation.to)!;
+		const elements = getNavigationElements(model);
+		const from = elements.get(relation.from)!, to = elements.get(relation.to)!;
 		if (this.project.editable) { this.menu.action(properties, localize('specsplice.notation.editRelation', "Edit Cardinalities and Protocol"), () => this.commandService.executeCommand('specsplice.relationNotation', id), { icon: Codicon.symbolProperty, emphasis: 'primary' }); }
 		if (this.project.editable) { this.menu.action(architecture, localize('specsplice.notation.editRelation', "Edit Cardinalities and Protocol"), () => this.commandService.executeCommand('specsplice.relationNotation', id), { id: `relation-protocol:${id}`, icon: Codicon.symbolProperty, emphasis: 'primary' }); }
 		this.menu.info(architecture, localize('specsplice.inspector.source', "Source"), from.name, elementIcon(from.kind));

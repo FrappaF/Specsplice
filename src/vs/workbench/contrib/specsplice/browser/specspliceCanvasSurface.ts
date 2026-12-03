@@ -10,13 +10,14 @@ import { SpecspliceControls } from './specspliceControls.js';
 import { elementLabels, relationLabels, viewLabels } from './specspliceLabels.js';
 import { SpecspliceActionMenu } from './specspliceActionMenu.js';
 import { diagramIcon, elementIcon, prependSpecspliceIcon } from './specspliceIcons.js';
-import { deploymentBoundaryHeader, DiagramBox, DiagramObstacle, placeConnectionLabel, routeDiagramConnections } from '../common/diagramRouting.js';
+import { type DiagramBox, type DiagramObstacle, type DiagramPoint, placeConnectionLabel } from '../common/diagramRouting.js';
 import { getSequenceDiagram } from '../common/sequenceDiagram.js';
 import { renderSpecspliceDescriptiveActivity } from './specspliceDescriptiveActivity.js';
 import { renderSpecspliceSequence } from './specspliceSequence.js';
 import { renderSpecspliceMessaging } from './specspliceMessaging.js';
 import { renderSpecspliceState, stateTransitionLabel } from './specspliceState.js';
-import { notationBoundaries, notationLines, notationNodeSize } from '../common/diagramLayout.js';
+import { notationLines } from '../common/diagramLayout.js';
+import { getCanvasGeometry } from '../common/diagramGeometry.js';
 import { IAction, toAction } from '../../../../base/common/actions.js';
 import { ThemeIcon } from '../../../../base/common/themables.js';
 import { Codicon } from '../../../../base/common/codicons.js';
@@ -25,7 +26,7 @@ import { IQuickInputService } from '../../../../platform/quickinput/common/quick
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
 import { SpecspliceCanvasController } from './specspliceCanvasController.js';
-import { getEditableScenario, getProjectedInteraction, getViewSelectionIds } from '../common/visualNavigation.js';
+import { getEditableScenario, getNavigationElements, getProjectedInteraction, getViewSelectionIds } from '../common/visualNavigation.js';
 import { type BlueprintEditMode } from './specspliceBlueprintEditing.js';
 import { editSpecspliceConnectionDetails } from './specspliceRelationForm.js';
 import { resolveC4DrillDown } from '../common/modelBlueprint.js';
@@ -227,12 +228,13 @@ export class SpecspliceCanvasSurface {
 		properties.setAttribute('aria-pressed', String(this.inspectorOpen));
 		palette.action(navigation, localize('specsplice.readDiagram', "Read Diagram"), () => this.commandService.executeCommand('specsplice.readContext'), { icon: Codicon.book, kind: 'navigation', description: localize('specsplice.canvas.readDescription', "Open an accessible description of this diagram.") });
 		const overview = palette.section(information, localize('specsplice.canvas.overview', "Overview"), { compact: true });
-		const visibleIds = new Set(getViewSelectionIds(this.project.model, view));
-		palette.info(overview, localize('specsplice.canvas.visibleElements', "Visible Elements"), String(this.project.model.semantics.elements.filter(element => visibleIds.has(element.id)).length), Codicon.symbolClass);
+		const elements = getNavigationElements(model);
+		const visibleIds = getViewSelectionIds(model, view);
+		palette.info(overview, localize('specsplice.canvas.visibleElements', "Visible Elements"), String(visibleIds.filter(id => elements.has(id)).length), Codicon.symbolClass);
 		if (scenario && view.kind === 'activity' && scenario.description.participantIds.length) {
 			const participants = palette.disclosure(information, localize('specsplice.scenario.participants', "Participants"), 'canvas-scenario-participants', { icon: Codicon.organization });
 			for (const id of scenario.description.participantIds) {
-				const element = model.semantics.elements.find(element => element.id === id);
+				const element = elements.get(id);
 				if (element) { palette.action(participants, element.name, () => this.elementMenu(id, 0, 0), { icon: elementIcon(element.kind), kind: 'navigation' }); }
 			}
 		}
@@ -262,6 +264,13 @@ export class SpecspliceCanvasSurface {
 		}
 	}
 
+	private inspectCanvasElement(id: string): void {
+		this.inspectorOpen = true;
+		this.relationSelection = undefined;
+		// All rendered nodes and projected steps are selectable. The project event refreshes the inspector.
+		this.project.selectElement(id);
+	}
+
 	renderCanvas(parent: HTMLElement, model: SemanticModel, view: ModelView): void {
 		this.canvas.canvasViewport = parent;
 		parent.tabIndex = 0;
@@ -287,12 +296,12 @@ export class SpecspliceCanvasSurface {
 		if (model.version === 5 && view.kind === 'activity' && view.interactionId) {
 			const frame = dom.append(parent, dom.$('.specsplice-canvas')), canvas = dom.append(frame, dom.$('.specsplice-canvas-content'));
 			this.canvas.canvasContent = canvas;
-			const size = renderSpecspliceDescriptiveActivity(canvas, model, view.interactionId, this.controls, id => { this.inspectorOpen = true; this.relationSelection = undefined; this.project.selectElement(id); this.host.render(); }, this.project.selectedId);
+			const size = renderSpecspliceDescriptiveActivity(canvas, model, view.interactionId, this.controls, id => this.inspectCanvasElement(id), this.project.selectedId);
 			dom.size(canvas, size.width, size.height); dom.size(frame, 1, 1);
 			this.canvas.worldBounds = { x: 0, y: 0, width: size.width, height: size.height }; canvas.style.transformOrigin = '0 0'; canvas.style.transform = `scale(${this.canvas.zoom})`;
 			return;
 		}
-		const elements = new Map(model.semantics.elements.map(element => [element.id, element]));
+		const elements = getNavigationElements(model);
 		const pending = this.pendingConnection;
 		const source = pending && elements.get(pending.from);
 		let origin: { button: HTMLElement; outline?: DiagramObstacle['outline'] } | undefined;
@@ -311,7 +320,7 @@ export class SpecspliceCanvasSurface {
 			const canvas = dom.append(frame, dom.$('.specsplice-canvas-content'));
 			this.canvas.canvasContent = canvas;
 			const selectRelation = (id: string) => { this.inspectorOpen = true; this.relationSelection = id; this.host.render(); };
-			const size = renderSpecspliceSequence(canvas, model, view, this.controls, this.project.selectedId, id => { if (this.pendingConnection) { return this.finishConnection(id); } else { this.inspectorOpen = true; this.relationSelection = undefined; this.project.selectElement(id); this.host.render(); } return undefined; }, {
+			const size = renderSpecspliceSequence(canvas, model, view, this.controls, this.project.selectedId, id => this.pendingConnection ? this.finishConnection(id) : this.inspectCanvasElement(id), {
 				selectRelation, selectedRelation: this.relationSelection,
 				element: (target, id) => {
 					this.installContextMenu(target, (x, y) => this.elementMenu(id, x, y));
@@ -347,8 +356,7 @@ export class SpecspliceCanvasSurface {
 		const boundaries = parent.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'g');
 		boundaries.setAttribute('aria-hidden', 'true');
 		svg.appendChild(boundaries);
-		const boundaryBoxes = notationBoundaries(model, view);
-		const boundariesById = new Map(boundaryBoxes.map(box => [box.elementId, box]));
+		const { boxes, connections, bounds, boundaryBoxes, boundariesById, positions } = getCanvasGeometry(model, view);
 		for (const box of boundaryBoxes) {
 			const rect = parent.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'rect');
 			rect.setAttribute('class', 'specsplice-notation-boundary');
@@ -357,26 +365,13 @@ export class SpecspliceCanvasSurface {
 			const label = parent.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'text');
 			label.setAttribute('class', 'specsplice-notation-boundary-label'); label.setAttribute('x', String(box.x + 12)); label.setAttribute('y', String(box.y + 24)); label.textContent = box.name;
 			boundaries.append(rect);
-			if (!view.nodes.some(node => node.elementId === box.elementId)) { boundaries.append(label); }
+			if (!positions.has(box.elementId)) { boundaries.append(label); }
 		}
 		const paths = parent.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'g');
 		const labels = parent.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'g');
 		svg.append(paths, labels);
-		const boxes = view.nodes.map((node): DiagramObstacle => {
-			const element = elements.get(node.elementId)!;
-			const outline = element.kind === 'decision' ? 'diamond' : element.kind === 'start' || element.kind === 'end' ? 'ellipse' : undefined;
-			const boundary = boundariesById.get(node.elementId);
-			if (boundary && element.kind === 'deploymentNode') {
-				return { id: node.elementId, ...deploymentBoundaryHeader(boundary, element.name) };
-			}
-			return { id: node.elementId, outline, ...notationNodeSize(element), ...(boundary ? { x: boundary.x + 12, y: boundary.y + 6, height: 32 } : { x: node.x, y: node.y }) };
-		});
-		const relationships = model.semantics.relations.filter(relation => view.relationIds.includes(relation.id));
-		const routes = routeDiagramConnections(boxes, relationships);
-		const connections = relationships.map(relation => ({ relation, route: routes.get(relation.id) }));
-		const points = [...connections.flatMap(connection => connection.route ?? []), ...boundaryBoxes.flatMap(box => [{ x: box.x, y: box.y }, { x: box.x + box.width, y: box.y + box.height }])];
 
-		const occupied: DiagramBox[] = [...boxes];
+		const captions: { label: SVGTextElement; caption: SVGGElement; route: DiagramPoint[]; visible: boolean }[] = [];
 		for (const { relation, route } of connections) {
 			if (!route || route.length < 2) { continue; }
 			const end = route[route.length - 1];
@@ -448,8 +443,21 @@ export class SpecspliceCanvasSurface {
 			this.canvas.interactions.add(dom.addDisposableListener(label, 'click', (event: MouseEvent) => this.runAction(() => select(event))));
 			this.installContextMenu(label, context);
 			caption.appendChild(label);
-			const placement = placeConnectionLabel(route, label.getComputedTextLength() + 12, occupied, { allowNegativeCoordinates: true });
-			if (visibleCaption) { occupied.push(placement.box); }
+			captions.push({ label, caption, route, visible: visibleCaption });
+		}
+
+		// Read all SVG text metrics together so positioning a label cannot force layout for the next one.
+		const widths = captions.map(({ label }) => label.getComputedTextLength() + 12);
+		const occupied: DiagramBox[] = [...boxes];
+		let { left, top, right, bottom } = bounds;
+		for (const [index, { label, caption, route, visible }] of captions.entries()) {
+			const placement = placeConnectionLabel(route, widths[index], occupied, { allowNegativeCoordinates: true });
+			if (visible) {
+				const box = placement.box;
+				occupied.push(box);
+				left = Math.min(left, box.x); top = Math.min(top, box.y);
+				right = Math.max(right, box.x + box.width); bottom = Math.max(bottom, box.y + box.height);
+			}
 			const { x, y, width: labelWidth } = placement.box;
 			const background = parent.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'rect');
 			background.setAttribute('class', 'specsplice-connection-background');
@@ -466,34 +474,29 @@ export class SpecspliceCanvasSurface {
 				caption.insertBefore(leader, background);
 			}
 		}
-		const minX = Math.min(...occupied.map(box => box.x), ...points.map(point => point.x));
-		const minY = Math.min(...occupied.map(box => box.y), ...points.map(point => point.y));
-		const canvasWidth = Math.max(...occupied.map(box => box.x + box.width), ...points.map(point => point.x)) + 32;
-		const canvasHeight = Math.max(...occupied.map(box => box.y + box.height), ...points.map(point => point.y)) + 32;
-		this.canvas.worldBounds = { x: minX, y: minY, width: canvasWidth - minX, height: canvasHeight - minY };
+		this.canvas.worldBounds = { x: left, y: top, width: right - left + 32, height: bottom - top + 32 };
 		canvas.classList.toggle('is-focusing', this.inspectorOpen);
 		dom.size(frame, 1, 1);
 		dom.size(canvas, 1, 1);
 		svg.setAttribute('width', '1'); svg.setAttribute('height', '1');
 		// Measure labels at their logical size before applying the viewport zoom.
 		canvas.style.transform = `scale(${this.canvas.zoom})`;
-		const positions = new Map(boxes.map(box => [box.id, box]));
 		const blocked = connections.filter(connection => !connection.route).length;
 		if (blocked) {
 			this.host.paragraph(parent, localize('specsplice.routing.blocked', "{0} connections cannot be routed through overlapping nodes. Move the nodes apart; all relationships remain available in Properties and Read Diagram.", blocked));
 		}
+		const selectedRelation = this.relationSelection ? model.semantics.relations.find(relation => relation.id === this.relationSelection) : undefined;
 		for (const node of view.nodes) {
 			const element = elements.get(node.elementId)!;
 			const position = positions.get(element.id)!;
 			const isBoundary = boundariesById.has(element.id);
 			const isDeploymentHeader = isBoundary && element.kind === 'deploymentNode';
-			const button = this.host.button(canvas, element.name, () => { if (this.pendingConnection) { return this.finishConnection(element.id); } else { this.inspectorOpen = true; this.relationSelection = undefined; this.project.selectElement(element.id); this.host.render(); } return undefined; }, `node:${element.id}`);
+			const button = this.host.button(canvas, element.name, () => this.pendingConnection ? this.finishConnection(element.id) : this.inspectCanvasElement(element.id), `node:${element.id}`);
 			button.classList.add('specsplice-node');
 			button.dataset.elementId = element.id;
 			button.classList.toggle('is-boundary', isBoundary);
 			button.dataset.kind = elementLabels[element.kind];
 			button.setAttribute('aria-label', element.name);
-			const selectedRelation = model.semantics.relations.find(relation => relation.id === this.relationSelection);
 			button.classList.toggle('specsplice-related-node', selectedRelation?.from === element.id || selectedRelation?.to === element.id);
 			button.style.left = `${position.x}px`;
 			button.style.top = `${position.y}px`;
@@ -517,7 +520,7 @@ export class SpecspliceCanvasSurface {
 			this.installContextMenu(button, (x, y) => this.elementMenu(element.id, x, y));
 			registerConnectionNode(element.id, button, position.outline);
 			if (this.project.editable) { this.canvas.installNodeEditing(button, view, element.id, model, isBoundary); }
-			const drill = !this.pendingConnection && resolveC4DrillDown(model, view.id, element.id);
+			const drill = !this.pendingConnection && (view.kind === 'c4Context' || view.kind === 'c4Container') && resolveC4DrillDown(model, view.id, element.id);
 			if (drill) {
 				this.canvas.registerDrillDownNode(element.id, button);
 				const label = drill.kind === 'c4Component' ? localize('specsplice.c4.exploreComponents', "Explore Components") : localize('specsplice.c4.exploreContainers', "Explore Containers");
@@ -647,7 +650,7 @@ export class SpecspliceCanvasSurface {
 	async beginConnection(id: string): Promise<void> {
 		try {
 			const view = this.project.activeView;
-			const elements = new Map(this.project.model.semantics.elements.map(element => [element.id, element]));
+			const elements = getNavigationElements(this.project.model);
 			const source = elements.get(id);
 			if (!view || !source) { this.notifications.error(specspliceErrorNotification(new Error('No source element selected'), 'edit', this.project.model)); return; }
 			const version = this.project.documentVersion;
@@ -670,7 +673,7 @@ export class SpecspliceCanvasSurface {
 			const pending = this.pendingConnection;
 			if (!pending) { return; }
 			const view = this.project.activeView;
-			const elements = new Map(this.project.model.semantics.elements.map(element => [element.id, element]));
+			const elements = getNavigationElements(this.project.model);
 			const from = elements.get(pending.from);
 			const to = elements.get(id);
 			if (pending.version !== this.project.documentVersion || view?.id !== pending.viewId || !from || !to) {

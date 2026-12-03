@@ -25,7 +25,7 @@ suite('Specsplice. codebase update from saved diagrams', () => {
 			semantics: { elements: [{ id: 'checkout', kind: 'feature', name: 'Checkout' }, { id: 'order', kind: 'entity', name: 'Order' }], relations: [] },
 			views: [], codeMappings: [], verifications: []
 		};
-		const project = Object.assign(new (mock<SpecspliceProjectService>())(), { model, modelUri: URI.file('/store/.ordito/model.json'), projectRoot: URI.file('/store'), editable: true, section: 'home', selectedId: '', onDidChange: Event.None, restore: async () => {} });
+		const project = Object.assign(new (mock<SpecspliceProjectService>())(), { model, modelDiagnostics: [], modelUri: URI.file('/store/.ordito/model.json'), projectRoot: URI.file('/store'), editable: true, section: 'home', selectedId: '', onDidChange: Event.None, restore: async () => {} });
 		const events = store.add(new Emitter<void>());
 		const ready: ModelCodeUpdateState = {
 			id: 'update', phase: 'ready', changes: [{

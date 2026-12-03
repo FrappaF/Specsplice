@@ -117,16 +117,19 @@ export function renderSpecspliceDiagramReview(parent: HTMLElement, review: Specs
 			featureSections.set(feature.elementId, group);
 		}
 	}
+	const imagesByView = new Map(review.images.map(image => [image.viewId, image]));
 	for (const view of review.proposal.views) {
 		const figure = dom.append(featureSections.get(view.featureId) ?? body, dom.$('figure.specsplice-review-preview'));
 		dom.append(figure, dom.$('figcaption')).textContent = view.name;
 		if (view.spec?.intent) { dom.append(figure, dom.$('p.specsplice-supporting-text')).textContent = view.spec.intent; }
-		const image = review.images.find(image => image.viewId === view.id);
+		const image = imagesByView.get(view.id);
 		if (image) {
 			const previewActions = dom.append(figure, dom.$('div.specsplice-review-preview-actions'));
 			const viewport = dom.append(figure, dom.$('div.specsplice-review-preview-viewport'));
 			viewport.tabIndex = 0; viewport.setAttribute('role', 'region'); viewport.setAttribute('aria-label', localize('specsplice.draft.preview', "Diagram Preview: {0}", view.name));
 			const preview = dom.append(viewport, dom.$<HTMLImageElement>('img'));
+			preview.loading = 'lazy';
+			preview.decoding = 'async';
 			preview.src = FileAccess.uriToBrowserUri(URI.file(image.path)).toString(true);
 			preview.alt = localize('specsplice.draft.preview', "Diagram Preview: {0}", view.name);
 			const hint = dom.append(previewActions, dom.$('p.specsplice-supporting-text')); hint.hidden = true;

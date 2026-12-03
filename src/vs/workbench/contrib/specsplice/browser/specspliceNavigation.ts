@@ -44,11 +44,18 @@ registerAction2(class extends Action2 {
 
 		const items: SearchItem[] = [];
 		{
+			const diagramNames = new Map<string, string[]>();
+			for (const view of model.views) {
+				for (const id of new Set(view.nodes.map(node => node.elementId))) {
+					const names = diagramNames.get(id);
+					if (names) { names.push(view.name); } else { diagramNames.set(id, [view.name]); }
+				}
+			}
 			for (const element of model.semantics.elements) {
-				const views = model.views.filter(view => view.nodes.some(node => node.elementId === element.id));
+				const views = diagramNames.get(element.id);
 				items.push({ label: element.name, elementId: element.id, description: elementLabels[element.kind],
 					detail: localize('specsplice.search.context', "{0} · {1}", [model.name, ...getElementPath(model, element.id).slice(0, -1).map(parent => parent.name)].join(' / '),
-						views.length ? views.map(view => view.name).join(', ') : localize('specsplice.search.unplaced', "Element Details — Not in a Diagram")) });
+						views?.length ? views.join(', ') : localize('specsplice.search.unplaced', "Element Details — Not in a Diagram")) });
 			}
 		}
 		{

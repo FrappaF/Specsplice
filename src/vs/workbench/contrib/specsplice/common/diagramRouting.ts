@@ -81,15 +81,69 @@ class Frontier {
 	}
 }
 
+interface Interval { start: number; end: number }
+interface RoutingLine { blocked: Interval[]; occupied: Interval[] }
+
+/** All connections in a diagram share obstacle projections and previously occupied segments. */
+class RoutingGrid {
+	private readonly horizontal = new Map<number, RoutingLine>();
+	private readonly vertical = new Map<number, RoutingLine>();
+
+	private readonly boxes: readonly DiagramObstacle[];
+
+	constructor(boxes: readonly DiagramObstacle[]) { this.boxes = boxes; }
+
+	line(coordinate: number, vertical: boolean): RoutingLine {
+		const lines = vertical ? this.vertical : this.horizontal;
+		let line = lines.get(coordinate);
+		if (!line) {
+			line = { blocked: [], occupied: [] };
+			for (const box of this.boxes) {
+				if (vertical && coordinate > box.x && coordinate < box.x + box.width) {
+					line.blocked.push({ start: box.y, end: box.y + box.height });
+				} else if (!vertical && coordinate > box.y && coordinate < box.y + box.height) {
+					line.blocked.push({ start: box.x, end: box.x + box.width });
+				}
+			}
+			lines.set(coordinate, line);
+		}
+		return line;
+	}
+
+	reserve(route: readonly DiagramPoint[]): void {
+		for (let i = 1; i < route.length; i++) {
+			const a = route[i - 1], b = route[i];
+			if (a.x === b.x && a.y !== b.y) {
+				this.line(a.x, true).occupied.push({ start: Math.min(a.y, b.y), end: Math.max(a.y, b.y) });
+			} else if (a.y === b.y && a.x !== b.x) {
+				this.line(a.y, false).occupied.push({ start: Math.min(a.x, b.x), end: Math.max(a.x, b.x) });
+			}
+		}
+	}
+}
+
+function crosses(intervals: readonly Interval[], low: number, high: number): boolean {
+	for (const interval of intervals) {
+		if (low < interval.end && high > interval.start) { return true; }
+	}
+	return false;
+}
+
 /** Route around node rectangles on a compressed orthogonal grid, with a cost for bends. */
 export function routeDiagramConnection(boxes: readonly DiagramObstacle[], fromId: string, toId: string, lane = 0, options?: { sourceOffset: number; targetOffset: number; occupied: readonly DiagramPoint[][] }): DiagramPoint[] | undefined {
+	const grid = new RoutingGrid(boxes);
+	for (const route of options?.occupied ?? []) { grid.reserve(route); }
+	return findRoute(grid, boxes, fromId, toId, lane, options?.sourceOffset, options?.targetOffset);
+}
+
+function findRoute(grid: RoutingGrid, boxes: readonly DiagramObstacle[], fromId: string, toId: string, lane: number, sourceOffset?: number, targetOffset?: number): DiagramPoint[] | undefined {
 	const from = boxes.find(box => box.id === fromId);
 	const to = boxes.find(box => box.id === toId);
 	if (!from || !to) { return undefined; }
 	const offset = Math.min(24, Math.floor((lane + 1) / 2) * 8) * (lane % 2 ? 1 : -1);
 	const gap = 20 + lane * 4;
-	const sources = ports(from, options?.sourceOffset ?? offset, gap).filter((port, index) => (from !== to || index < 2) && isClearSegment(port.edge, port.point, boxes));
-	const targets = ports(to, options?.targetOffset ?? -offset, gap).filter((port, index) => (from !== to || index >= 2) && isClearSegment(port.edge, port.point, boxes));
+	const sources = ports(from, sourceOffset ?? offset, gap).filter((port, index) => (from !== to || index < 2) && isClearSegment(port.edge, port.point, boxes));
+	const targets = ports(to, targetOffset ?? -offset, gap).filter((port, index) => (from !== to || index >= 2) && isClearSegment(port.edge, port.point, boxes));
 	if (!sources.length || !targets.length) { return undefined; }
 	const allPorts = [...sources, ...targets];
 	const xs = [...new Set([...boxes.flatMap(box => [box.x - gap, box.x + box.width + gap]), ...allPorts.map(port => port.point.x)])].sort((a, b) => a - b);
@@ -122,16 +176,17 @@ export function routeDiagramConnection(boxes: readonly DiagramObstacle[], fromId
 		}
 		const column = index % xs.length;
 		const row = Math.floor(index / xs.length);
+		const horizontal = grid.line(point.y, false);
+		const vertical = grid.line(point.x, true);
 		for (const [nextColumn, nextRow, heading] of [[column - 1, row, 0], [column + 1, row, 0], [column, row - 1, 1], [column, row + 1, 1]]) {
 			if (nextColumn < 0 || nextColumn >= xs.length || nextRow < 0 || nextRow >= ys.length) { continue; }
 			const nextIndex = nextRow * xs.length + nextColumn;
 			const next = pointAt(nextIndex);
-			if (!isClearSegment(point, next, boxes)) { continue; }
-			const overlap = options?.occupied.some(route => route.slice(1).some((end, i) => {
-				const start = route[i];
-				return point.x === next.x && point.x === start.x && start.x === end.x && Math.min(Math.max(point.y, next.y), Math.max(start.y, end.y)) > Math.max(Math.min(point.y, next.y), Math.min(start.y, end.y))
-					|| point.y === next.y && point.y === start.y && start.y === end.y && Math.min(Math.max(point.x, next.x), Math.max(start.x, end.x)) > Math.max(Math.min(point.x, next.x), Math.min(start.x, end.x));
-			}));
+			const line = heading === 0 ? horizontal : vertical;
+			const low = heading === 0 ? Math.min(point.x, next.x) : Math.min(point.y, next.y);
+			const high = heading === 0 ? Math.max(point.x, next.x) : Math.max(point.y, next.y);
+			if (crosses(line.blocked, low, high)) { continue; }
+			const overlap = crosses(line.occupied, low, high);
 			const cost = step.cost + Math.abs(point.x - next.x) + Math.abs(point.y - next.y) + (heading === step.index % 2 ? 0 : 24) + (overlap ? 160 : 0);
 			const key = nextIndex * 2 + heading;
 			if (cost >= (distances.get(key) ?? Infinity)) { continue; }
@@ -153,11 +208,12 @@ export function routeDiagramConnections(boxes: readonly DiagramObstacle[], conne
 		const entries = slots.get(id)!;
 		return box ? ((entries.indexOf(key) + 1) / (entries.length + 1) - 0.5) * Math.min(box.width, box.height) * 0.8 : 0;
 	};
-	const occupied: DiagramPoint[][] = [], result = new Map<string, DiagramPoint[] | undefined>();
+	const grid = new RoutingGrid(boxes);
+	const result = new Map<string, DiagramPoint[] | undefined>();
 	for (const edge of sorted) {
-		const route = routeDiagramConnection(boxes, edge.from, edge.to, 0, { sourceOffset: offset(edge.from, `${edge.id}:from`), targetOffset: offset(edge.to, `${edge.id}:to`), occupied });
+		const route = findRoute(grid, boxes, edge.from, edge.to, 0, offset(edge.from, `${edge.id}:from`), offset(edge.to, `${edge.id}:to`));
 		result.set(edge.id, route);
-		if (route) { occupied.push(route); }
+		if (route) { grid.reserve(route); }
 	}
 	return result;
 }

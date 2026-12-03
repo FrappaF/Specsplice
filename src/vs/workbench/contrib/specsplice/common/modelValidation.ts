@@ -171,7 +171,17 @@ export function validateSemanticModel(value: unknown): ModelDiagnostic[] {
 	if (diagnostics.length) {
 		return diagnostics;
 	}
-	const model = value as SemanticModel;
+	return validateSemanticReferences(value as SemanticModel);
+}
+
+/** Inspect an editable draft and its references in a single pass through the schema. */
+export function readSemanticDraftWithDiagnostics(value: unknown): { model: SemanticModel; diagnostics: ModelDiagnostic[] } {
+	const model = readSemanticDraft(value);
+	return { model, diagnostics: validateSemanticReferences(model) };
+}
+
+function validateSemanticReferences(model: SemanticModel): ModelDiagnostic[] {
+	const diagnostics: ModelDiagnostic[] = [];
 	const { elements, relations } = model.semantics;
 	const byId = new Map(elements.map(element => [element.id, element]));
 	const relationById = new Map(relations.map(relation => [relation.id, relation]));
@@ -335,7 +345,8 @@ export function validateExploration(model: SemanticModelV4): ModelDiagnostic[] {
 			if (edge.basis !== 'authored' && !edge.evidenceIds.length) { report('contract', path + '/order', 'orderEvidenceRequired'); }
 		}
 		if (local.size && !scenarioLayers(interaction).length) { report('containmentCycle', path + '/order', interaction.id); }
-		const reachability = scenarioReachability(interaction), framed = new Set<string>();
+		const framed = new Set<string>();
+		let reachability: Map<string, Set<string>> | undefined;
 		for (const id of interaction.frameIds) {
 			const frame = model.foundation.frames.find(entry => entry.id === id);
 			if (!frame || frame.kind !== 'unspecified' || !frame.description) { report('contract', path + '/frames', id, 'descriptiveFrame'); continue; }
@@ -346,9 +357,10 @@ export function validateExploration(model: SemanticModelV4): ModelDiagnostic[] {
 				for (const step of operand.steps) { if (!local.has(step) || framed.has(step)) { report('contract', path + '/frames/' + id, step, 'operandOwnership'); } framed.add(step); frameSteps.add(step); }
 			}
 			if (frame.description.operator === 'alt') {
+				const reached = reachability ??= scenarioReachability(interaction);
 				for (const operand of frame.description.operands) {
 					const others = frame.description.operands.filter(other => other.id !== operand.id).flatMap(other => other.steps);
-					if (operand.steps.some(step => others.some(other => reachability.get(step)?.has(other)))) { report('contract', path + '/order', 'exclusiveBranchesCannotBeOrdered'); }
+					if (operand.steps.some(step => others.some(other => reached.get(step)?.has(other)))) { report('contract', path + '/order', 'exclusiveBranchesCannotBeOrdered'); }
 				}
 			}
 			if (frame.occurrenceIds.length !== frameSteps.size || frame.occurrenceIds.some(id => !frameSteps.has(id))) { report('contract', path + '/frames/' + id, 'frameCoverage'); }

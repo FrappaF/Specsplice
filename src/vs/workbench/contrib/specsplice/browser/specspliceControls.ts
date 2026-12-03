@@ -76,17 +76,23 @@ export class SpecspliceControls extends Disposable {
 	}
 
 	/** Tabs retain their selected area while the underlying selection or document is refreshed. */
-	tabs(parent: HTMLElement, id: string, entries: readonly { id: string; label: string }[], initialId = entries[0]?.id): SpecspliceTabGroup {
+	tabs(parent: HTMLElement, id: string, entries: readonly { id: string; label: string; render?: (panel: HTMLElement) => void }[], initialId = entries[0]?.id): SpecspliceTabGroup {
 		if (!entries.length) { throw new Error('A Specsplice tab group requires at least one tab.'); }
 		const instance = generateUuid();
 		const list = dom.append(parent, dom.$('div.specsplice-tabs', { role: 'tablist', 'aria-label': localize('specsplice.tabs.sections', "Detail Sections") }));
 		const content = dom.append(parent, dom.$('div.specsplice-tab-panels'));
 		const panels = new Map<string, HTMLElement>();
 		const buttons = new Map<string, HTMLButtonElement>();
+		const pending = new Map<string, (panel: HTMLElement) => void>();
 		const previous = this.tabSelections.get(id) ?? initialId;
 		let activeId = entries.find(entry => entry.id === previous)?.id ?? entries[0].id;
 		const select = (tabId: string, focus = false) => {
 			if (!panels.has(tabId)) { return; }
+			const render = pending.get(tabId);
+			if (render) {
+				render(panels.get(tabId)!);
+				pending.delete(tabId);
+			}
 			const current = dom.getActiveElement();
 			const hiddenFocus = current && [...panels].some(([id, panel]) => id !== tabId && panel.contains(current));
 			activeId = tabId; this.tabSelections.set(id, tabId);
@@ -98,6 +104,7 @@ export class SpecspliceControls extends Disposable {
 			if (focus || hiddenFocus) { buttons.get(tabId)!.focus(); }
 		};
 		for (const entry of entries) {
+			if (entry.render) { pending.set(entry.id, entry.render); }
 			const button = this.button(list, entry.label, () => select(entry.id), `tab:${id}:${entry.id}`);
 			button.id = `${instance}-tab-${entry.id}`;
 			button.setAttribute('role', 'tab');
@@ -154,6 +161,18 @@ export class SpecspliceControls extends Disposable {
 			if (event.key === 'Escape' && details.open) { event.preventDefault(); event.stopPropagation(); this.setExpanded(id, false); summary.focus(); }
 		}));
 		return dom.append(details, dom.$('.specsplice-options-content'));
+	}
+
+	/** Populate a native disclosure once, including when its previous open state was restored. */
+	renderOnOpen(body: HTMLElement, render: () => void): void {
+		const details = body.parentElement as HTMLDetailsElement;
+		if (details.open) { render(); return; }
+		const listener = this.listeners.add(dom.addDisposableListener(details, 'toggle', () => {
+			if (details.open) {
+				this.listeners.delete(listener);
+				render();
+			}
+		}));
 	}
 
 	/** Preserve keyboard location without moving focus from another workbench surface. */

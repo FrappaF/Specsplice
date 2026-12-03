@@ -57,9 +57,9 @@ export class SpecspliceAiFeatureCode extends Disposable {
 		this.host.changed();
 	}
 
-	followProject(): void {
+	followProject(): boolean {
 		const target = this.target();
-		if (target?.key === this.currentKey) { return; }
+		if (target?.key === this.currentKey) { return false; }
 		this.currentKey = target?.key;
 		this.cancellation?.cancel();
 		this.run = undefined;
@@ -69,6 +69,7 @@ export class SpecspliceAiFeatureCode extends Disposable {
 			// Restoration is read-only. Do not open an editor or send a provider request during project load.
 			void this.host.request<FeatureCodeGenerationRun>({ operation: 'featureImplementationSession', root: target.root, id }).then(run => this.record(target, run), error => this.showProblem(target, error));
 		}
+		return true;
 	}
 
 	async inspect(): Promise<FeatureCodeGenerationSetup | undefined> {

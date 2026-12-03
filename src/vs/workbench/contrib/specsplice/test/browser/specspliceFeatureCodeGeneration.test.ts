@@ -120,7 +120,7 @@ suite('Specsplice. AI code generation', () => {
 	test('the reviewed code command opens a saved review and permits fresh preparation from Code', async () => {
 		const instantiation = workbenchInstantiationService(undefined, store);
 		const run: FeatureCodeGenerationRun = { id: 'run', root: '/store', mode: 'create', profileId: 'node.esm', status: 'ready', reviewId: 'review', featureIds: ['returns'], tasks: [{ id: 'returns', name: 'Returns', status: 'ready', gaps: [] }], files: [] };
-		const project = Object.assign(new (mock<SpecspliceProjectService>())(), { model, modelUri: URI.file('/store/.ordito/model.json'), projectRoot: URI.file('/store'), editable: true, section: 'home', selectedId: '', onDidChange: Event.None, restore: async () => {} });
+		const project = Object.assign(new (mock<SpecspliceProjectService>())(), { model, modelDiagnostics: [], modelUri: URI.file('/store/.ordito/model.json'), projectRoot: URI.file('/store'), editable: true, section: 'home', selectedId: '', onDidChange: Event.None, restore: async () => {} });
 		const ai = Object.assign(new (mock<ISpecspliceAiService>())(), { available: true, codeGeneration: run, codeGenerationProblem: 'The saved model has changed.', inspectCodeGeneration: async () => ({ mode: 'create' as const, profiles: featureCodeProfiles }), onDidChange: Event.None, refreshConnection: async () => {} });
 		instantiation.stub(ISpecspliceProjectService, project);
 		instantiation.stub(ISpecspliceAiService, ai);

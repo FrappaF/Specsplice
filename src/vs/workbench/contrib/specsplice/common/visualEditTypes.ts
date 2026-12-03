@@ -54,6 +54,7 @@ export type VisualEdit =
 	| { kind: 'relationError'; id: string; errorCode?: string }
 	| { kind: 'updateRelation'; id: string; from: string; to: string; relationKind: RelationKind; name: string; condition?: string; errorCode?: string }
 	| { kind: 'position'; viewId: string; id: string; x: number; y: number }
+	| { kind: 'positions'; viewId: string; nodes: ModelView['nodes'] }
 	| { kind: 'layout'; viewId: string; density?: DiagramDensity }
 	| { kind: 'deleteElement'; id: string }
 	| { kind: 'deleteDiagram'; id: string }

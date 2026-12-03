@@ -163,12 +163,17 @@ export class SpecspliceCanvasController extends Disposable {
 		while (grid > 48) { grid /= 2; }
 		this.canvasViewport.style.backgroundSize = `${grid}px ${grid}px`;
 		if (this.zoomReadout) { this.zoomReadout.textContent = `${Math.round(this.zoom * 100)}%`; }
+		if (this.cameraKey) { this.cameras.set(this.cameraKey, { ...this.camera }); }
+		this.connectionPreview?.update();
+	}
+
+	/** The floating controls are anchored to the viewport and do not move with the diagram. */
+	layoutControls(): void {
+		if (!this.canvasViewport) { return; }
 		const menu = this.floatingMenu;
 		const inspector = this.floatingInspector;
 		if (menu) { menu.style.setProperty('--specsplice-canvas-menu-max-height', `${Math.max(48, this.canvasViewport.clientHeight - menu.offsetTop - menu.offsetHeight - 88)}px`); }
 		if (menu && inspector) { inspector.style.top = menu.offsetLeft + menu.offsetWidth + inspector.offsetWidth + 24 > this.host.root.clientWidth ? `${menu.offsetTop + menu.offsetHeight + 12}px` : ''; }
-		if (this.cameraKey) { this.cameras.set(this.cameraKey, { ...this.camera }); }
-		this.connectionPreview?.update();
 	}
 
 	/** Update the temporary arrow and its hovered target using the current viewport geometry. */
@@ -289,9 +294,11 @@ export class SpecspliceCanvasController extends Disposable {
 	}
 
 	installNodeEditing(button: HTMLButtonElement, view: ModelView, id: string, model: SemanticModel, isBoundary: boolean): void {
-		const members = isBoundary ? notationGroupMembers(model, view, id) : new Set([id]);
 		const move = (dx: number, dy: number) => {
-			try { this.project.editBatch(view.nodes.filter(node => members.has(node.elementId)).map(node => ({ kind: 'position', viewId: view.id, id: node.elementId, x: Math.round(node.x + dx), y: Math.round(node.y + dy) }))); }
+			const members = isBoundary ? notationGroupMembers(model, view, id) : new Set([id]);
+			const nodes = view.nodes.filter(node => members.has(node.elementId)).map(node => ({ elementId: node.elementId, x: Math.round(node.x + dx), y: Math.round(node.y + dy) }));
+			if (!nodes.length) { return; }
+			try { this.project.editBatch([{ kind: 'positions', viewId: view.id, nodes }]); }
 			catch (error) { if (this.host.reportError) { this.host.reportError(error); } else { throw error; } }
 		};
 		let drag: { x: number; y: number; left: number; top: number } | undefined;

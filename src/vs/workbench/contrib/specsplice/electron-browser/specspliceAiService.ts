@@ -283,11 +283,19 @@ export class SpecspliceAiService extends Disposable implements ISpecspliceAiServ
 		this.featureCode = this._register(instantiation.createInstance(SpecspliceAiFeatureCode, workflow, this.connection));
 
 		let projectId = project.model.id;
+		let revision = project.modelRevision;
 		this._register(project.onDidChange(() => {
-			if (projectId !== project.model.id) { this.structural.resetProject(); this.diagrams.resetProject(); projectId = project.model.id; }
-			this.featureCode.followProject();
+			const id = project.model.id;
+			const modelChanged = projectId !== id || revision !== project.modelRevision;
+			if (projectId !== id) { this.structural.resetProject(); this.diagrams.resetProject(); projectId = id; }
+			revision = project.modelRevision;
+			const targetChanged = this.featureCode.followProject();
 			this.structural.updateContinuity();
-			if (!this.busy) { this.activityStatus = undefined; this.changes.fire(); }
+			// The editor already receives navigation events directly from the project.
+			if (!this.busy && (modelChanged || targetChanged || this.activityStatus !== undefined)) {
+				this.activityStatus = undefined;
+				this.changes.fire();
+			}
 		}));
 		this._register(code.onDidChange(() => {
 			this.diagrams.followCodeContext();

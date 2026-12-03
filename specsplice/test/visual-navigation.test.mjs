@@ -3,7 +3,7 @@ import '../scripts/source-loader.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 const { checkoutModel } = await import('../../src/vs/workbench/contrib/specsplice/common/checkoutModel.ts');
-const { getDiagramGroups, getFeatureViews, getElementPath, normalizeDiagramContext, resolveElementLocation, SemanticNavigationHistory } = await import('../../src/vs/workbench/contrib/specsplice/common/visualNavigation.ts');
+const { getDiagramGroups, getElementViews, getFeatureViews, getElementPath, normalizeDiagramContext, resolveElementLocation, SemanticNavigationHistory } = await import('../../src/vs/workbench/contrib/specsplice/common/visualNavigation.ts');
 
 test('native navigation groups diagrams by semantic feature with shared resources in both contexts', () => {
 	assert.deepEqual(getDiagramGroups(checkoutModel).map(group => ({
@@ -14,6 +14,20 @@ test('native navigation groups diagrams by semantic feature with shared resource
 		{ featureId: 'cart-management', name: 'Cart Management', views: ['cart-structure'] },
 		{ featureId: 'cancellation', name: 'Cancel Purchase', views: ['cancellation-structure'] }
 	]);
+});
+
+test('navigating a published revision reuses element views and removes deleted diagrams in the next revision', async () => {
+	const { SemanticModelService } = await import('../../src/vs/workbench/contrib/specsplice/common/semanticModelService.ts');
+	const service = new SemanticModelService(checkoutModel);
+	const before = service.getSharedSnapshot();
+	const previous = getElementViews(before, 'payment');
+	assert.strictEqual(getElementViews(before, 'payment'), previous);
+	const draft = service.getSnapshot();
+	const removed = draft.views.find(view => view.nodes.some(node => node.elementId === 'payment'));
+	draft.views = draft.views.filter(view => view !== removed);
+	service.replace(draft);
+	assert.deepEqual(getElementViews(service.getSharedSnapshot(), 'payment').map(view => view.id), previous.map(view => view.id).filter(id => id !== removed.id));
+	assert.strictEqual(getElementViews(before, 'payment'), previous);
 });
 
 test('feature references follow descendants and retain canonical ownership of shared diagrams', () => {

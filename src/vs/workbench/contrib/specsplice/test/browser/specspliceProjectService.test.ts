@@ -100,6 +100,33 @@ suite('Specsplice project context', () => {
 		documents = projectDocuments(files, disposables);
 	});
 
+	test('navigation shares one snapshot and a boundary move is one native undo step', async () => {
+		const model = migrateSemanticModelToV5(checkoutModel);
+		const view = model.views[0];
+		view.spec = { intent: 'Structure', revision: '1', projectionRevision: '1', layoutRevision: '1', manualIds: [view.nodes[0].elementId] };
+		await files.writeFile(resource, VSBuffer.fromString(JSON.stringify(model)));
+		const project = disposables.add(new SpecspliceProjectService(storage, files, dialogs, documents.textFiles, documents.textModels, workspaceContext, projectDialogs));
+		await project.openModelResource(resource);
+		const initial = project.model, diagnostics = project.modelDiagnostics;
+		project.showDiagram(view.id);
+		project.selectElement(view.nodes[0].elementId);
+		assert.strictEqual(project.model, initial);
+		assert.strictEqual(project.modelDiagnostics, diagnostics);
+
+		const nodes = view.nodes.slice(0, 3).map(node => ({ ...node, x: node.x + 10 }));
+		project.edit({ kind: 'positions', viewId: view.id, nodes: [...nodes, view.nodes[3]] });
+		const moved = project.model, edited = moved.views[0];
+		assert.notStrictEqual(moved, initial);
+		assert.deepStrictEqual([edited.nodes.slice(0, 3), edited.spec!.manualIds, edited.spec!.projectionRevision], [nodes, nodes.map(node => node.elementId), '1']);
+		assert.notStrictEqual(edited.spec!.layoutRevision, '1');
+		assert.throws(() => project.edit({ kind: 'positions', viewId: view.id, nodes: [...nodes, { elementId: 'absent', x: 0, y: 0 }] }));
+		assert.strictEqual(project.model, moved);
+		await project.undo();
+		assert.deepStrictEqual(project.model, initial);
+		await project.redo();
+		assert.deepStrictEqual(project.model, moved);
+	});
+
 	test('model revisions distinguish parsed blueprint updates from earlier dirty notifications and follow undo and redo', async () => {
 		await files.writeFile(resource, VSBuffer.fromString(JSON.stringify(blueprintFixture)));
 		const project = disposables.add(new SpecspliceProjectService(storage, files, dialogs, documents.textFiles, documents.textModels, workspaceContext, projectDialogs));
@@ -114,6 +141,27 @@ suite('Specsplice project context', () => {
 		assert.deepStrictEqual([project.modelRevision - initialRevision, project.model.views.some(view => view.id === 'new.blueprint')], [2, false]);
 		await project.redo();
 		assert.deepStrictEqual([project.modelRevision - initialRevision, project.model.views.some(view => view.id === 'new.blueprint')], [3, true]);
+	});
+
+	test('a visual rename edits only the changed line and round trips Unicode and CRLF through undo', async () => {
+		const content = JSON.stringify(blueprintFixture, null, '\t').replaceAll('\n', '\r\n') + '\r\n';
+		await files.writeFile(resource, VSBuffer.fromString(content));
+		const project = disposables.add(new SpecspliceProjectService(storage, files, dialogs, documents.textFiles, documents.textModels, workspaceContext, projectDialogs));
+		await project.openModelResource(resource);
+		const id = project.model.semantics.elements[0].id;
+		project.edit({ kind: 'rename', target: 'element', id, name: 'Checkout \u{1F600}' });
+		const text = (await documents.textFiles.files.resolve(resource)).textEditorModel!;
+		const before = text.getValue();
+		const changes: string[] = [];
+		disposables.add(text.onDidChangeContent(event => changes.push(...event.changes.map(change => change.text))));
+
+		project.edit({ kind: 'rename', target: 'element', id, name: 'Checkout \u{1F601}' });
+		assert.strictEqual(changes.length, 1);
+		assert.strictEqual(changes[0].trim(), '"name": "Checkout \u{1F601}"');
+		assert.strictEqual(text.getValue(), before.replace('Checkout \u{1F600}', 'Checkout \u{1F601}'));
+		assert.strictEqual(text.getEOL(), '\r\n');
+		await project.undo();
+		assert.strictEqual(text.getValue(), before);
 	});
 
 	for (const version of [4, 5]) {

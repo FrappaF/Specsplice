@@ -63,6 +63,7 @@ export function applyVisualEdit(model: SemanticModel, edit: VisualEdit, nextId: 
 		case 'include':
 		case 'exclude':
 		case 'position':
+		case 'positions':
 		case 'layout':
 		case 'deleteDiagram': {
 			const result = applyViewsVisualEdit({ model, candidate, nextId, view }, edit);
@@ -147,7 +148,6 @@ export function applyVisualEdit(model: SemanticModel, edit: VisualEdit, nextId: 
 			if (!previous) { continue; }
 			if (JSON.stringify(previous.nodes) !== JSON.stringify(diagram.nodes)) {
 				diagram.spec!.layoutRevision = nextId();
-				if (edit.kind === 'position' && edit.viewId === diagram.id && !diagram.spec!.manualIds.includes(edit.id)) { diagram.spec!.manualIds.push(edit.id); }
 				if (edit.kind === 'layout' && edit.viewId === diagram.id) { diagram.spec!.manualIds = []; }
 			}
 			if (JSON.stringify(previous.nodes.map(node => node.elementId)) !== JSON.stringify(diagram.nodes.map(node => node.elementId)) || JSON.stringify(previous.relationIds) !== JSON.stringify(diagram.relationIds)) { diagram.spec!.projectionRevision = nextId(); }

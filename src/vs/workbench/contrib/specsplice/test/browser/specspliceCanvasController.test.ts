@@ -129,7 +129,7 @@ suite('Specsplice canvas controller', () => {
 		canvas.installNodeEditing(button, view, node.elementId, model, false);
 		button.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true }));
 		assert.deepStrictEqual({ edits, model }, {
-			edits: [{ kind: 'position', viewId: view.id, id: node.elementId, x: node.x + 40, y: node.y }],
+			edits: [{ kind: 'positions', viewId: view.id, nodes: [{ elementId: node.elementId, x: node.x + 40, y: node.y }] }],
 			model: before
 		});
 	});

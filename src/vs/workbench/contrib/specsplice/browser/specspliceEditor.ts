@@ -19,7 +19,7 @@ import { renderSpecspliceWelcome, renderSpecspliceProjectHome } from './specspli
 import { specspliceDocumentStatus } from './specspliceDocumentStatus.js';
 import { describeSpecspliceDiagram } from './specspliceAccessibleContent.js';
 import { renderSpecspliceDiagramReview } from './specspliceDiagramReview.js';
-import { canonicalJson, semanticContent } from '../common/modelSerialization.js';
+import { getSemanticRevision } from '../common/semanticModelService.js';
 import { assertPureProject } from '../common/modelProject.js';
 import { SpecspliceProjectService, ISpecspliceProjectService } from './specspliceProjectService.js';
 import { isSpecspliceProjectModelPath } from './specspliceProjectFiles.js';
@@ -28,14 +28,14 @@ import { SpecspliceControls } from './specspliceControls.js';
 import { specspliceErrorNotification, describeSpecspliceError } from './specspliceErrors.js';
 import { renderSpecspliceErrorNotice } from './specspliceErrorNotice.js';
 import { diagnosticMessage } from './specspliceDiagnostics.js';
-import { InvalidSemanticModelError, validateSemanticModel } from '../common/modelValidation.js';
+import { InvalidSemanticModelError } from '../common/modelValidation.js';
 import { IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { IKeybindingService } from '../../../../platform/keybinding/common/keybinding.js';
 import { AccessibilityVerbositySettingId } from '../../accessibility/browser/accessibilityConfiguration.js';
 import { specspliceFocusedSurface, getSpecspliceAccessibilityHint } from './specspliceAccessibilityContext.js';
 import { elementLabels, relationLabels, viewLabels } from './specspliceLabels.js';
-import { getDiagramGroups, getElementPath, getProjectedInteraction } from '../common/visualNavigation.js';
+import { getDiagramGroups, getElementPath, getNavigationElements, getProjectedInteraction } from '../common/visualNavigation.js';
 import { createSystemAtlasState, SystemAtlas, type SystemAtlasState } from '../common/systemAtlas.js';
 import { renderSpecspliceSystemMap } from './specspliceSystemMap.js';
 import { prependSpecspliceIcon } from './specspliceIcons.js';
@@ -120,12 +120,17 @@ export class SpecspliceEditor extends EditorPane {
 		this.root.classList.toggle('specsplice-narrow', dimension.width < 850);
 		this.root.classList.toggle('specsplice-compact', dimension.width < 600);
 		this.root.classList.toggle('specsplice-short', dimension.height < 480);
+		this.canvas.layoutControls();
 		this.canvas.applyCamera();
 	}
 
 	override focus(): void { this.root?.focus(); }
 
-	showWorkspace(): void { this.activeTab = 'workspace'; if (this.root) { this.render(); } }
+	showWorkspace(): void {
+		if (this.activeTab === 'workspace') { return; }
+		this.activeTab = 'workspace';
+		if (this.root) { this.render(); }
+	}
 
 	showBlueprint(id?: string, mode?: BlueprintEditMode): void {
 		this.blueprint.open(id, mode);
@@ -203,7 +208,8 @@ export class SpecspliceEditor extends EditorPane {
 		this.root.classList.toggle('specsplice-blueprint-mode', blueprintMode);
 		this.root.classList.toggle('specsplice-review-mode', reviewMode);
 		const sourceEvidence = isSourceEvidenceModel(this.project.model);
-		const warnings = this.project.error || this.project.loading ? [] : validateSemanticModel(this.project.model).filter(diagnostic => diagnostic.severity === 'warning');
+		const diagnostics = this.project.error || this.project.loading ? [] : this.project.modelDiagnostics;
+		const warnings = diagnostics.filter(diagnostic => diagnostic.severity === 'warning');
 		const showStructuralErrors = this.project.hasStructuralErrors && !this.project.hasDiagramErrors && !this.project.error && !blueprintMode;
 		const canvasMode = this.activeTab === 'workspace' && !reviewMode && !sourceEvidence && this.project.section === 'diagram' && !!this.project.activeView && !this.project.loading && !this.project.error && !this.project.hasDiagramErrors;
 		this.root.classList.toggle('specsplice-canvas-mode', canvasMode);
@@ -224,7 +230,7 @@ export class SpecspliceEditor extends EditorPane {
 					this.button(notice, localize('specsplice.saveCopy', "Save Copy"), () => this.commandService.executeCommand('specsplice.saveCopy'));
 				}
 				if (showStructuralErrors) {
-					const notice = renderSpecspliceErrorNotice(summary, describeSpecspliceError(new InvalidSemanticModelError(validateSemanticModel(this.project.model)), 'edit', this.project.model), this.controls);
+					const notice = renderSpecspliceErrorNotice(summary, describeSpecspliceError(new InvalidSemanticModelError([...diagnostics]), 'edit', this.project.model), this.controls);
 					this.button(notice, localize('specsplice.blueprint.edit', "Edit Blueprint"), () => this.commandService.executeCommand('specsplice.blueprint'));
 				}
 			}
@@ -258,7 +264,7 @@ export class SpecspliceEditor extends EditorPane {
 			} else if (reviewMode) {
 				this.renderReview(content);
 			} else if (this.project.hasDiagramErrors && !this.project.error && !this.project.loading) {
-				renderSpecspliceErrorNotice(content, describeSpecspliceError(new InvalidSemanticModelError(validateSemanticModel(this.project.model)), 'edit', this.project.model), this.controls);
+				renderSpecspliceErrorNotice(content, describeSpecspliceError(new InvalidSemanticModelError([...diagnostics]), 'edit', this.project.model), this.controls);
 				this.paragraph(content, localize('specsplice.draft.recoverable', "Your draft can be saved and reopened. Correct the reported issues before using diagrams or generating code. Undo is available for changes made in this session."));
 				this.button(content, localize('specsplice.draft.undo', "Undo Last Change"), () => this.project.undo()).disabled = !this.project.canUndo;
 				if ((this.project.model.version === 4 || this.project.model.version === 5) && this.project.editable) { this.button(content, localize('specsplice.blueprint.edit', "Edit Blueprint"), () => this.commandService.executeCommand('specsplice.blueprint')); }
@@ -288,7 +294,7 @@ export class SpecspliceEditor extends EditorPane {
 				this.renderDiagram(content);
 			}
 			// Restore the camera before restoring keyboard focus: focus may reveal a node.
-			if (canvasMode) { this.canvas.applyCamera(); }
+			if (canvasMode) { this.canvas.layoutControls(); this.canvas.applyCamera(); }
 		});
 		if (!canvasMode) { this.restoreCanvasScroll(); }
 		if (this.content) { this.content.scrollTop = this.contentPositions.get(this.renderedContext) ?? 0; }
@@ -428,7 +434,7 @@ export class SpecspliceEditor extends EditorPane {
 		if (diagramReview) {
 			this.activeReview = renderSpecspliceDiagramReview(parent, diagramReview, this.controls, {
 				busy: this.ai.busy || this.code.busy,
-				current: this.project.modelUri?.toString() === diagramReview.modelUri && canonicalJson(semanticContent(this.project.model)) === diagramReview.semanticRevision,
+				current: this.project.modelUri?.toString() === diagramReview.modelUri && getSemanticRevision(this.project.model) === diagramReview.semanticRevision,
 				apply: () => this.ai.applyDiagramReview(), refresh: () => this.ai.reviewDiagramProposal(diagramReview.id),
 				continue: () => this.ai.resumeDiagrams(),
 				close: () => {
@@ -650,10 +656,11 @@ export class SpecspliceEditor extends EditorPane {
 	private async chooseDiagram(): Promise<void> {
 		if (isSourceEvidenceModel(this.project.model)) { this.project.showHome(); return; }
 		const items: ((IQuickPickItem & { view?: ModelView; command?: string }) | IQuickPickSeparator)[] = [];
+		const elements = getNavigationElements(this.project.model);
 		for (const group of getDiagramGroups(this.project.model)) {
 			if (!group.views.length) { continue; }
 			items.push({ type: 'separator', label: group.name });
-			for (const view of group.views) { items.push({ label: view.name, description: viewLabels[view.kind], detail: view.subjectId ? this.project.model.semantics.elements.find(element => element.id === view.subjectId)?.name : undefined, view }); }
+			for (const view of group.views) { items.push({ label: view.name, description: viewLabels[view.kind], detail: view.subjectId ? elements.get(view.subjectId)?.name : undefined, view }); }
 		}
 		if (this.project.editable && !this.project.hasDiagramErrors && !this.ai.busy && !this.code.busy) {
 			items.push({ type: 'separator', label: localize('specsplice.diagram.create', "Create") }, { label: localize('specsplice.addDiagram', "Add Diagram"), command: 'specsplice.addDiagram' }, { label: localize('specsplice.addFeature', "Add Feature"), command: 'specsplice.addFeature' });

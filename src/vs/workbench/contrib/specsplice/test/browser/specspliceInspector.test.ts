@@ -153,6 +153,32 @@ suite('Specsplice inspector information hierarchy', () => {
 		for (const text of ['customerId', 'string', 'Active customer', 'Saved customer', 'NOT_ACTIVE']) { assert.ok(panel('Behavior').textContent?.includes(text), `Missing behavior ${text}`); }
 	});
 
+	test('only the Architecture tab requests readiness and its generation disclosure reuses that result', async () => {
+		const f = fixture(true, 4), checked: string[] = [];
+		Object.assign(f.project, { readiness: (id: string) => {
+			checked.push(id);
+			return { state: 'draft', scopeIds: [id], diagnostics: [{ code: 'profileMissing', action: 'chooseProfile', field: '/profileId' }] };
+		} });
+		f.render();
+		assert.deepStrictEqual(checked, []);
+		tab('Architecture').click();
+		const generation = disclosure('Code Generation');
+		const diagnostic = 'button[aria-label="Choose an Implemented Generation Profile for CRM."]';
+		assert.deepStrictEqual([checked, generation.querySelector(diagnostic)], [['client'], null]);
+		const toggle = async (open: boolean) => {
+			const toggled = new Promise<Event>(resolve => generation.addEventListener('toggle', resolve, { once: true }));
+			generation.open = open;
+			await toggled;
+		};
+		await toggle(true); await toggle(false); await toggle(true);
+		assert.deepStrictEqual([checked, generation.querySelectorAll(diagnostic).length], [['client'], 1]);
+		f.render();
+		assert.deepStrictEqual([checked, disclosure('Code Generation').querySelectorAll(diagnostic).length], [['client', 'client'], 1]);
+		f.project.selectedId = 'order'; f.render();
+		assert.strictEqual(disclosure('Code Generation').open, false);
+		assert.deepStrictEqual(checked, ['client', 'client', 'order']);
+	});
+
 	test('Architecture contains ownership and relationship information instead of unrelated property actions', () => {
 		const f = fixture(); f.render(); tab('Architecture').click();
 		const architecture = panel('Architecture');

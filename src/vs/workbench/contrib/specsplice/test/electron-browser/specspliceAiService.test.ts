@@ -465,6 +465,13 @@ suite('Specsplice native AI orchestration', () => {
 		const f = fixture(); await f.service.chat();
 		assert.ok(f.service.workflowStatus); f.projectChanged.fire(); assert.equal(f.service.workflowStatus, undefined);
 	});
+	test('navigation within the same idle project does not trigger a second editor refresh through AI', () => {
+		const f = fixture();
+		let changes = 0;
+		store.add(f.service.onDidChange(() => changes++));
+		f.projectChanged.fire();
+		assert.strictEqual(changes, 0);
+	});
 	test('constructing the visual service does not request inference', () => {
 		const f = fixture();
 		assert.deepStrictEqual(f.requests, []);
