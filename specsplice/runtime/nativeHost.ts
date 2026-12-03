@@ -116,7 +116,7 @@ export function createCodeEngine(provider?: StructuredProvider, runtime: { elect
 					const snapshot = await readSnapshot(request.snapshot);
 					if (await realpath(snapshot.state.sourceRoot) !== root) { throw new Error('The assistant project changed. Open it again.'); }
 					const { executeDiagramExploration } = await import('../ai/diagramSession.ts');
-					const opened = await executeDiagramExploration(request.snapshot, { action: 'open', sessionId: request.sessionId, ...(request.checkpoint && typeof config?.model === 'string' ? { model: config.model } : {}) }, signal);
+					const opened = await executeDiagramExploration(request.snapshot, { action: 'open', sessionId: request.sessionId, ...(request.checkpoint && typeof config?.model === 'string' ? { model: config.model } : {}) }, signal, undefined, () => progress?.({ kind: 'waiting', reason: 'projectLock', requestId: request.requestId ?? '' }));
 					const state = opened.data as import('../../src/vs/workbench/contrib/specsplice/common/codeBridge.ts').CodeDiagramExploration;
 					if (state.budgetStatus?.exhausted.length) { throw new Error('The exploration budget is exhausted (' + state.budgetStatus.exhausted.join(', ') + '). Close the assistant and choose Continue Generation to add budget. Prepared drafts are retained.'); }
 					durationMs = state.budgetWindow?.remainingMs ?? state.budget.maxDurationMs;
@@ -163,7 +163,7 @@ export function createCodeEngine(provider?: StructuredProvider, runtime: { elect
 				if (import.meta.url.endsWith('/nativeHost.ts')) { await import('../scripts/source-loader.mjs'); }
 				const { executeDiagramExploration } = await import('../ai/diagramSession.ts');
 				const explorationRequest = JSON.parse(request.request);
-				const result = await executeDiagramExploration(request.snapshot, explorationRequest, signal);
+				const result = await executeDiagramExploration(request.snapshot, explorationRequest, signal, undefined, () => progress?.({ kind: 'waiting', reason: 'projectLock', requestId: request.requestId ?? '' }));
 				if (explorationRequest.action === 'open' || explorationRequest.action === 'budget') {
 					const snapshot = await readSnapshot(request.snapshot);
 					Object.assign(result.data, { mcp: await diagramMcp(snapshot.state.sourceRoot, result.sessionId) });

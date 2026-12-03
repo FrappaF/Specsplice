@@ -4,10 +4,10 @@ import type { CliReasoningEffort } from './aiReasoningEffort.js';
 /** JSON-only boundary between the sandboxed workbench and the analysis utility process. */
 export const specspliceCodeChannel = 'specspliceCode';
 /** Increment when the workbench requires a new engine request or response contract. */
-export const specspliceCodeProtocolVersion = 18;
+export const specspliceCodeProtocolVersion = 19;
 export const defaultDiagramCheckpointTimeoutMinutes = 20;
 export const maxDiagramCheckpointTimeoutMinutes = 90;
-export interface CodeAiProgress { requestId: string; kind: 'connecting' | 'thinking' | 'waiting' | 'tool' | 'message'; itemId?: string; text?: string; tool?: string }
+export interface CodeAiProgress { requestId: string; kind: 'connecting' | 'thinking' | 'waiting' | 'tool' | 'message'; itemId?: string; text?: string; tool?: string; reason?: 'projectLock' }
 export type CodeDiagramCheckpointResult = { text: string; timeout?: never } | { timeout: 'startup' | 'idle' | 'deadline'; text?: never };
 export interface CodeUpdateResult { outcome: 'implemented' | 'already-aligned' | 'needs-input'; text: string }
 export interface CodeBridgeProtocol { version: number; operations: string[] }
@@ -23,7 +23,7 @@ export interface CodeRename { fromId: string; toSourceId: string }
 export interface CodeResolution { path: string; choice: 'model' | 'code' }
 export type CodeRequest =
 	| { operation: 'collaboration'; request: string }
-	| { operation: 'exploration'; snapshot: string; request: string }
+	| { operation: 'exploration'; requestId?: string; snapshot: string; request: string }
 	| { operation: 'codeUpdate'; requestId?: string; root: string; config: string; context: string }
 	| ({ operation: 'diagramChat'; requestId?: string; root: string; config: string; messages: { role: 'user' | 'assistant'; text: string }[] } & (
 		{ snapshot?: string; sessionId?: string; checkpoint?: never; checkpointTimeoutMinutes?: never; checkpointReasoningEffort?: never }

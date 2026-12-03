@@ -221,6 +221,7 @@ export class SpecspliceCodebaseExploration {
 		if (live?.state === 'tool' && tool) { return localize('specsplice.explore.currentActivity', "In progress · {0}", tool); }
 		if (!live) { return localize('specsplice.explore.starting', "Starting the exploration…"); }
 		if (live.state === 'stopping') { return localize('specsplice.explore.stoppingActivity', "Keeping the progress already saved."); }
+		if (live.state === 'waitingForProjectLock') { return localize('specsplice.explore.waitingForProjectLock', "Waiting for the project lock to be released · Saved progress is retained."); }
 		if (live.state === 'connecting') { return localize('specsplice.explore.connecting', "Connecting to the AI provider…"); }
 		const completed = live.lastCompletedTool && toolLabel(live.lastCompletedTool);
 		if (live.state === 'waiting') {

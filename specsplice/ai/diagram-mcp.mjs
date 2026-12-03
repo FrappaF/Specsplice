@@ -52,8 +52,14 @@ export async function createDiagramMcpServer(root, sessionId, options = {}) {
 		return { name: tool.name, description, inputSchema, annotations: { readOnlyHint: tool.readOnly, destructiveHint: false, idempotentHint: tool.readOnly, openWorldHint: false } };
 	});
 	server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
-	server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-		const run = (tool, args, suffix = '', cleanPreview) => executeDiagramExploration(snapshot, { action: 'tool', sessionId, tool, arguments: args, callId: `${instance}:${extra.requestId}${suffix}`, ...(checkpoint ? { checkpoint, turnId } : {}) }, extra.signal, cleanPreview);
+	const closing = new AbortController();
+	const activeRequests = new Set();
+	const handleTool = async (request, extra) => {
+		const signal = AbortSignal.any([closing.signal, extra.signal]);
+		const run = (tool, args, suffix = '', cleanPreview) => {
+			signal.throwIfAborted();
+			return executeDiagramExploration(snapshot, { action: 'tool', sessionId, tool, arguments: args, callId: `${instance}:${extra.requestId}${suffix}`, ...(checkpoint ? { checkpoint, turnId } : {}) }, signal, cleanPreview);
+		};
 		const name = request.params.name, args = request.params.arguments ?? {};
 		let result;
 		if (diagramTask && name === 'specsplice_model_propose' && typeof args.completeIfClean === 'boolean') {
@@ -63,16 +69,42 @@ export async function createDiagramMcpServer(root, sessionId, options = {}) {
 			result = await run(name, args);
 		}
 		return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result, isError: result.diagnostics.length > 0 };
+	};
+	server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
+		const pending = handleTool(request, extra);
+		activeRequests.add(pending);
+		const settled = () => activeRequests.delete(pending);
+		void pending.then(settled, settled);
+		return pending;
 	});
-	return { server, sessionId };
+	async function shutdown() {
+		closing.abort();
+		try { await server.close(); }
+		finally { await Promise.allSettled([...activeRequests]); }
+	}
+	return { server, sessionId, shutdown };
 }
 
 if (import.meta.main) {
 	const [root, sessionId, scope] = process.argv.slice(2);
 	if (!root) { throw new Error('Usage: node specsplice/ai/diagram-mcp.mjs PROJECT_ROOT [SESSION_ID]'); }
-	const { server } = await createDiagramMcpServer(root, sessionId, scope ? JSON.parse(scope) : {});
-	const shutdown = () => { void server.close(); };
-	process.once('SIGTERM', shutdown); process.once('SIGINT', shutdown);
-	server.onclose = () => { process.removeListener('SIGTERM', shutdown); process.removeListener('SIGINT', shutdown); };
+	const { server, shutdown } = await createDiagramMcpServer(root, sessionId, scope ? JSON.parse(scope) : {});
+	let stopping = false;
+	const stop = async () => {
+		if (stopping) { return; }
+		stopping = true;
+		try { await shutdown(); }
+		catch { process.exitCode = 1; console.error('The Specsplice project tools could not shut down cleanly.'); }
+		finally {
+			process.removeListener('SIGTERM', stop); process.removeListener('SIGINT', stop);
+			process.stdin.removeListener('end', stop); process.stdin.removeListener('close', stop);
+		}
+	};
+	process.on('SIGTERM', stop); process.on('SIGINT', stop);
+	// Providers can exit normally without signalling their stdio child. EOF must
+	// still cancel active requests and let their project locks release before exit.
+	process.stdin.once('end', stop); process.stdin.once('close', stop);
+	server.onclose = () => { void stop(); };
 	await server.connect(new StdioServerTransport());
+	if (process.stdin.readableEnded || process.stdin.destroyed) { await stop(); }
 }

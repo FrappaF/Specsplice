@@ -63,6 +63,10 @@ suite('Specsplice transient assistant dialog', () => {
 		dialog.updateConversation({ requestId: 'turn', kind: 'connecting' });
 		dialog.updateProgress('10 Planned Diagrams · 6 Review Issues · 69 Source Tool Calls');
 		assert.ok(dialog.element.textContent?.includes('Connecting to the Assistant'));
+		dialog.updateConversation({ requestId: 'turn', kind: 'waiting', reason: 'projectLock' });
+		assert.ok(dialog.element.textContent?.includes('Waiting for the Project Lock to Be Released'));
+		dialog.updateConversation({ requestId: 'turn', kind: 'waiting' });
+		assert.ok(dialog.element.textContent?.includes('The Provider Connection Was Interrupted'));
 		dialog.updateConversation({ requestId: 'turn', kind: 'message', itemId: 'repair', text: 'I found six obsolete invalid attempts.' });
 		assert.deepStrictEqual([dialog.element.querySelectorAll('article').length, dialog.element.querySelector('textarea')!.disabled], [2, true]);
 		dialog.updateConversation({ requestId: 'turn', kind: 'message', itemId: 'repair', text: 'The existing diagrams are ready for review.' });

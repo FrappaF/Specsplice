@@ -11,6 +11,7 @@ const { createTypeScriptBundle } = await import('../../code-import/typescriptSem
 const { applyScipBundles } = await import('../../code-import/scip.ts');
 const { defaultScope } = await import('../../code-import/sourceScope.ts');
 const { readDiagramJob } = await import('../../ai/diagramImport.ts');
+const { lock } = await import('../../runtime/projectStore.ts');
 // Existing code-evidence scenarios now include an explicit structured AI proposal.
 // The provider is simulated; tests still traverse the production validation/publication boundary.
 const engine = createCodeEngine({ async complete(_config, prompt) {
@@ -35,6 +36,26 @@ async function workspace(t, files) {
 }
 test('native boundary advertises the semantic diagram and code update protocol', () => {
 	assert.deepEqual(codeBridgeProtocol, { version: specspliceCodeProtocolVersion, operations: ['collaboration', 'diagramChat', 'exploration', 'codeUpdate', 'import', 'inspect', 'preview', 'history', 'undoSync', 'recoverSync', 'apply', 'reconciliationPrepare', 'reconciliationPropose', 'diagramPrepare', 'diagramStep', 'diagramApprovePlan', 'restore', 'source'] });
+});
+test('blocked exploration and checkpoint preflights report the project lock before cancellation', async t => {
+	const root = await workspace(t, { 'orders.mjs': 'export function checkout() {}\n' });
+	const { snapshot } = await call({ operation: 'import', root, syntaxOnly: true });
+	const { sessionId } = await call({ operation: 'exploration', snapshot, request: JSON.stringify({ action: 'open', workflow: 'project', featureWorkflow: true }) });
+	const requests = [
+		{ operation: 'diagramChat', root, snapshot, sessionId, requestId: 'blocked-checkpoint', checkpoint: true, config: JSON.stringify(config), messages: [{ role: 'user', text: 'Resume' }] },
+		{ operation: 'exploration', snapshot, requestId: 'blocked-open', request: JSON.stringify({ action: 'open', sessionId }) }
+	];
+	for (const request of requests) {
+		const controller = new AbortController();
+		const events = [];
+		await lock(root, async () => {
+			await assert.rejects(engine.execute(JSON.stringify(request), controller.signal, event => {
+				events.push(event);
+				controller.abort();
+			}), { name: 'AbortError' });
+		});
+		assert.deepEqual(events, [{ requestId: request.requestId, kind: 'waiting', reason: 'projectLock' }]);
+	}
 });
 test('a saved legacy diagram job can resume with a different reasoning effort', async t => {
 	const root = await workspace(t, { 'app.py': 'def start():\n    return 1\n' });

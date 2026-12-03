@@ -1,8 +1,11 @@
 import '../../scripts/source-loader.mjs';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -45,3 +48,47 @@ test('a checkpoint MCP process can connect through an installation alias while a
 	const inspection = await client.callTool({ name: 'specsplice_project_inspect', arguments: {} });
 	assert.deepEqual([inspection.structuredContent.sessionId, inspection.structuredContent.diagnostics], [sessionId, []]);
 });
+
+for (const termination of ['EOF', 'SIGTERM']) {
+	test(`MCP ${termination} cancels tools waiting for a project lock and drains queued requests`, { timeout: 10000, skip: termination === 'SIGTERM' && process.platform === 'win32' }, async t => {
+		const root = await realpath(await mkdtemp(join(tmpdir(), 'specsplice-mcp-shutdown-')));
+		let child, exited;
+		t.after(async () => {
+			if (child && child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); }
+			await exited;
+			await rm(root, { recursive: true, force: true });
+		});
+		await writeFile(join(root, 'orders.mjs'), 'export function checkout() {}\n');
+		const engine = createCodeEngine();
+		const context = JSON.parse(await engine.execute(JSON.stringify({ operation: 'import', root, syntaxOnly: true })));
+		const { server, sessionId } = await createDiagramMcpServer(root);
+		await server.close();
+		const checkpoint = { phase: 'discovery', toolCalls: 0, readBytes: 0 };
+		child = spawn(process.execPath, [fileURLToPath(new URL('../diagram-mcp.mjs', import.meta.url)), root, sessionId, JSON.stringify({ checkpoint, turnId: 'shutdown-turn' })], { stdio: ['pipe', 'pipe', 'pipe'] });
+		let stderr = '';
+		child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+		exited = once(child, 'close');
+		const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+		const send = (id, method, params) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+		const receive = async () => {
+			const line = await lines.next();
+			assert.ok(!line.done, stderr);
+			return JSON.parse(line.value);
+		};
+		await lock(root, async () => {
+			send(0, 'initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'shutdown-client', version: '1' } });
+			assert.equal((await receive()).id, 0);
+			send(undefined, 'notifications/initialized');
+			send(1, 'tools/call', { name: 'specsplice_project_inspect', arguments: {} });
+			send(2, 'tools/call', { name: 'specsplice_project_inspect', arguments: {} });
+			// A ping is answered while the two tool requests wait for our lock.
+			send(3, 'ping');
+			assert.equal((await receive()).id, 3);
+			if (termination === 'EOF') { child.stdin.end(); } else { child.kill('SIGTERM'); }
+			assert.deepEqual(await once(child, 'close', { signal: AbortSignal.timeout(3000) }), [0, null], stderr);
+			assert.ok((await stat(join(root, '.ordito', 'code-project.lock'))).isDirectory(), 'shutdown must not release another process’s lock');
+		});
+		const status = JSON.parse(await engine.execute(JSON.stringify({ operation: 'exploration', snapshot: context.snapshot, request: JSON.stringify({ action: 'status', sessionId }) })));
+		assert.deepEqual([status.data.usage.toolCalls, status.data.toolActivity], [0, []]);
+	});
+}

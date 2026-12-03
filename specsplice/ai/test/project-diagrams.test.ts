@@ -1,9 +1,12 @@
 import '../../scripts/source-loader.mjs';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 const { createDiagramMcpServer } = await import('../diagram-mcp.mjs');
@@ -112,6 +115,33 @@ test('complete generation stages shared objects and different notations, then ap
 	await f.request({ action: 'publishAll', reviewId: review.data.reviewId });
 	assert.equal(await active(f.root), pointer);
 	assert.equal(await readFile(join(f.root, 'checkout.mjs'), 'utf8'), f.source);
+});
+
+test('diagram resume waits for a previous process to release the project lock, while queued cancellation keeps ordering', { timeout: 15000 }, async t => {
+	const f = await fixture(t);
+	const lockModule = new URL('../../runtime/projectStore.ts', import.meta.url).href;
+	const child = spawn(process.execPath, ['--input-type=module', '--eval', `import { lock } from ${JSON.stringify(lockModule)};
+		await lock(${JSON.stringify(await realpath(f.root))}, async () => { process.stdout.write('held\\n'); await new Promise(resolve => { process.stdin.once('end', resolve); process.stdin.resume(); }); });`], { stdio: ['pipe', 'pipe', 'pipe'] });
+	const exited = once(child, 'exit');
+	t.after(async () => { if (child.exitCode === null) { child.kill(); } await exited; });
+	assert.equal(String(await Promise.race([once(child.stdout, 'data').then(([data]) => data), exited.then(() => { throw new Error('Lock holder exited before acquiring its lock'); })])), 'held\n');
+	let indicateWait!: () => void;
+	const waiting = new Promise<void>(resolve => { indicateWait = resolve; });
+	const open = (model: string, signal?: AbortSignal, onWait?: () => void) => executeDiagramExploration(f.context.snapshot, { action: 'open', sessionId: f.opened.sessionId, model }, signal, undefined, onWait);
+	const first = open('first-resume', undefined, indicateWait);
+	await Promise.race([waiting, first.then(() => { throw new Error('Should not open while the external lock is held'); })]);
+	// Lock-free status remains responsive; an abandoned request must not write or let its successor overtake the first.
+	assert.notEqual((await f.request({ action: 'status' })).data.model, 'first-resume');
+	const cancellation = new AbortController();
+	const cancelled = assert.rejects(open('cancelled-resume', cancellation.signal), { name: 'AbortError' });
+	await delay(50);
+	cancellation.abort();
+	await cancelled;
+	const third = open('next-resume');
+	child.stdin.end();
+	assert.deepEqual(await exited, [0, null]);
+	assert.deepEqual([(await first).data.model, (await third).data.model, (await f.request({ action: 'status' })).data.model], ['first-resume', 'next-resume', 'next-resume']);
+	assert.ok(!(await readExplorationSession(f.root, f.opened.sessionId)).runs?.some(run => run.model === 'cancelled-resume'));
 });
 
 test('a changed plan or source blocks the entire reviewed batch without publishing a subset', async t => {

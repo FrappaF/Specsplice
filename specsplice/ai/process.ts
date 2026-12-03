@@ -33,14 +33,33 @@ export async function runProcess(executable: string, args: string[], cwd: string
 		let stdout = '', stderr = '', bytes = 0;
 		const decoders = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') };
 		let failure: Error | undefined;
+		let stopping = false;
 		let shutdownTimer: ReturnType<typeof setTimeout> | undefined;
 		let idleTimer: ReturnType<typeof setTimeout> | undefined;
-		const kill = () => { try { if (ownGroup && child.pid) { process.kill(-child.pid, 'SIGKILL'); } else { child.kill('SIGKILL'); } } catch { /* already exited */ } };
+		let closed: { code: number | null } | undefined;
+		const sendSignal = (signal: NodeJS.Signals) => { try { if (ownGroup && child.pid) { process.kill(-child.pid, signal); } else { child.kill(signal); } } catch { /* already exited */ } };
+		const groupAlive = () => {
+			if (!ownGroup || !child.pid) { return false; }
+			try { process.kill(-child.pid, 0); return true; } catch { return false; }
+		};
+		const complete = (code: number | null) => {
+			if (shutdownTimer) { clearTimeout(shutdownTimer); }
+			stdout += decoders.stdout.end(); stderr += decoders.stderr.end();
+			if (failure) { reject(failure); } else { resolve({ code: code ?? -1, stdout, stderr }); }
+		};
 		const stop = (error: Error) => {
 			failure ??= error;
-			if (shutdownTimer) { return; }
-			if (options.gracefulShutdownMs) { child.kill('SIGTERM'); shutdownTimer = setTimeout(kill, options.gracefulShutdownMs); }
-			else { kill(); }
+			if (stopping) { return; }
+			stopping = true;
+			if (options.gracefulShutdownMs) {
+				// Let tool subprocesses cancel and release project locks as well as the CLI.
+				sendSignal('SIGTERM');
+				shutdownTimer = setTimeout(() => {
+					shutdownTimer = undefined;
+					sendSignal('SIGKILL');
+					if (closed) { complete(closed.code); }
+				}, options.gracefulShutdownMs);
+			} else { sendSignal('SIGKILL'); }
 		};
 		const cancel = () => stop(new Error('Operation cancelled'));
 		const timer = setTimeout(() => stop(new ProcessTimeoutError('deadline')), options.timeoutMs ?? 120000);
@@ -63,10 +82,11 @@ export async function runProcess(executable: string, args: string[], cwd: string
 		child.stdin.on('error', () => { /* close/error is reported below */ });
 		child.on('error', () => { failure ??= new Error('Executable is unavailable or could not be started'); });
 		child.on('close', code => {
-			if (shutdownTimer) { clearTimeout(shutdownTimer); }
 			clearTimeout(timer); if (startup) { clearTimeout(startup); } if (idleTimer) { clearTimeout(idleTimer); } options.signal?.removeEventListener('abort', cancel);
-			stdout += decoders.stdout.end(); stderr += decoders.stderr.end();
-			if (failure) { reject(failure); } else { resolve({ code: code ?? -1, stdout, stderr }); }
+			// A tool may have its own stdio pipes and outlive the CLI leader. Do
+			// not cancel the hard-shutdown timer while the process group survives.
+			if (shutdownTimer && groupAlive()) { closed = { code }; return; }
+			complete(code);
 		});
 		if (options.signal?.aborted) { cancel(); }
 		child.stdin.end(options.input ?? '');

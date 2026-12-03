@@ -68,14 +68,32 @@ const commandValidators = new Map(diagramToolDefinitions.find(tool => tool.name 
 const projectQueues = new Map<string, Promise<void>>();
 
 /** Models can search in parallel; serialize this process before taking the shared publication lock. */
-async function explorationLock<T>(root: string, task: () => Promise<T>): Promise<T> {
+async function explorationLock<T>(root: string, task: () => Promise<T>, signal: AbortSignal | undefined, waitForLock: boolean, onLockWait?: () => void): Promise<T> {
+	signal?.throwIfAborted();
 	const previous = projectQueues.get(root) ?? Promise.resolve();
 	let release!: () => void;
-	const current = new Promise<void>(resolve => { release = resolve; });
+	const claimant = new Promise<void>(resolve => { release = resolve; });
+	// A cancelled queued request must not let a later request overtake its still-active predecessor.
+	const current = previous.then(() => claimant);
 	projectQueues.set(root, current);
-	await previous;
-	try { return await lock(root, task); }
-	finally { release(); if (projectQueues.get(root) === current) { projectQueues.delete(root); } }
+	let cancel: (() => void) | undefined;
+	try {
+		if (signal) {
+			await Promise.race([previous, new Promise<never>((_, reject) => {
+				cancel = () => reject(signal.reason);
+				signal.addEventListener('abort', cancel, { once: true });
+				if (signal.aborted) { cancel(); }
+			})]);
+		} else { await previous; }
+		signal?.throwIfAborted();
+		// Allow the previous provider's MCP child to release the lock, including a normal
+		// stale-lock recovery, rather than failing a resumed checkpoint on transient contention.
+		return await lock(root, task, { waitMs: waitForLock ? 310_000 : 0, signal, onWait: onLockWait });
+	} finally {
+		if (cancel) { signal?.removeEventListener('abort', cancel); }
+		release();
+		void current.then(() => { if (projectQueues.get(root) === current) { projectQueues.delete(root); } });
+	}
 }
 
 function featureStage(session: DiagramExplorationSession): { phase: DiagramCheckpoint['phase'] | 'review'; nextFeatureId?: string; nextTaskId?: string; nextFindingId?: string } {
@@ -473,7 +491,7 @@ function updateTask(session: DiagramExplorationSession, task: ExplorationTask): 
 }
 
 /** One project-scoped domain service serves both workbench tools and the official MCP adapter. */
-export async function executeDiagramExploration(snapshotDirectory: string, request: ExplorationRequest, signal?: AbortSignal, cleanPreview?: Pick<DiagramExplorationResult, 'semanticRevision' | 'indexRevision'> & { views: ModelView[] }): Promise<DiagramExplorationResult> {
+export async function executeDiagramExploration(snapshotDirectory: string, request: ExplorationRequest, signal?: AbortSignal, cleanPreview?: Pick<DiagramExplorationResult, 'semanticRevision' | 'indexRevision'> & { views: ModelView[] }, onLockWait?: () => void): Promise<DiagramExplorationResult> {
 	if (Buffer.byteLength(JSON.stringify(request)) > 1024 * 1024) { throw new Error('explorationRequestLimit'); }
 	if (!requestValidator(request) || request.checkpoint && (request.action !== 'tool' || !request.turnId) || request.budgetIncrease && (request.action !== 'budget' || request.budget)) { throw new Error('invalidExplorationRequest'); }
 	const initial = await readExplorationSnapshot(snapshotDirectory), root = initial.state.sourceRoot;
@@ -715,7 +733,7 @@ export async function executeDiagramExploration(snapshotDirectory: string, reque
 		}
 		await atomicText(await sessionPath(session.root, session.id), content);
 		return result;
-	});
+	}, signal, request.action === 'open' || request.action === 'tool' || request.action === 'review', onLockWait);
 }
 
 interface AuditSubmitRequest extends CodeDiagramAuditReport { complete?: boolean }

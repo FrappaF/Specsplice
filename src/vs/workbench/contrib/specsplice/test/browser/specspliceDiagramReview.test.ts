@@ -125,6 +125,9 @@ suite('Specsplice imported diagram review', () => {
 		ai.diagramLiveProgress = { ...ai.diagramLiveProgress, retryReason: 'incomplete' };
 		draw();
 		assert.ok(journey().querySelector('.specsplice-explore-live')?.textContent?.includes('Continuing the unfinished step from its saved progress.'));
+		ai.diagramLiveProgress = { ...ai.diagramLiveProgress, state: 'waitingForProjectLock', activeTool: undefined };
+		draw();
+		assert.match(journey().querySelector('.specsplice-explore-live')?.textContent ?? '', /Waiting for the project lock to be released · Saved progress is retained/);
 		button('Stop Generation').click();
 		ai.diagramLiveProgress = { ...ai.diagramLiveProgress, state: 'stopping', activeTool: undefined };
 		draw();

@@ -1336,8 +1336,12 @@ suite('Specsplice native AI orchestration', () => {
 		try {
 			const startTime = f.service.diagramLiveProgress!.startedAt;
 			assert.equal(f.service.diagramLiveProgress?.state, 'connecting');
-			f.aiProgress.fire({ requestId: 'another-request', kind: 'waiting' });
+			f.aiProgress.fire({ requestId: 'another-request', kind: 'waiting', reason: 'projectLock' });
 			assert.equal(f.service.diagramLiveProgress?.state, 'connecting');
+			f.aiProgress.fire({ requestId, kind: 'waiting', reason: 'projectLock' });
+			assert.equal(f.service.diagramLiveProgress?.state, 'waitingForProjectLock');
+			f.aiProgress.fire({ requestId, kind: 'waiting' });
+			assert.equal(f.service.diagramLiveProgress?.state, 'waiting');
 			f.aiProgress.fire({ requestId, kind: 'thinking' });
 			assert.equal(f.service.diagramLiveProgress?.state, 'working');
 			const receipt = { id: 'inspection', turnId: requestId, tool: 'specsplice_project_inspect' };
