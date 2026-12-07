@@ -19,7 +19,7 @@ async function revealSpecspliceAncestors(target: Locator) {
 			if (index === undefined) { continue; }
 			if (index < 0) { throw new Error('No accessible tab controls the hidden Specsplice panel.'); }
 			const list = ancestor.locator('xpath=../preceding-sibling::*[@role="tablist"][1]');
-			await list.getByRole('tab', { includeHidden: true }).nth(index).click();
+			await list.getByRole('tab', { includeHidden: true }).nth(index).press('Enter');
 		} else if (!await ancestor.evaluate(element => element instanceof HTMLDetailsElement && element.open)) {
 			await ancestor.locator(':scope > summary').press('Enter');
 		}
@@ -37,12 +37,19 @@ async function revealInspectorTabContaining(window: Page, target: Locator): Prom
 		for (const [index, tab] of tabs.entries()) {
 			if (await tab.getAttribute('aria-selected') === 'true') { selectedIndex = index; break; }
 		}
+		let changed = false;
 		for (const [index, tab] of tabs.entries()) {
 			if (index === selectedIndex) { continue; }
-			await tab.click();
+			const unrendered = await tab.evaluate(button => {
+				const panel = document.getElementById(button.getAttribute('aria-controls') ?? '');
+				return panel?.childNodes.length === 0;
+			});
+			if (!unrendered) { continue; }
+			await tab.press('Enter');
+			changed = true;
 			if (await target.count()) { return; }
 		}
-		if (selectedIndex >= 0) { await tabs[selectedIndex].click(); }
+		if (changed && selectedIndex >= 0) { await tabs[selectedIndex].press('Enter'); }
 	}
 }
 
