@@ -66,10 +66,10 @@ export function createAccessibilityScenarios(harness: SmokeHarness) {
 		await window.keyboard.press('Escape');
 		const settingsFile = path.join(userData, 'User/settings.json');
 		const settings = JSON.parse(await readFile(settingsFile, 'utf8'));
-		await writeFile(settingsFile, JSON.stringify({ ...settings, 'accessibility.verbosity.ordito': false }));
+		await writeFile(settingsFile, JSON.stringify({ ...settings, 'accessibility.verbosity.specsplice': false }));
 		await window.waitForFunction(() => document.querySelector('.specsplice-shell')!.getAttribute('aria-description')! === '');
 		assert.equal(await sidebar.getAttribute('aria-description'), '');
-		await writeFile(settingsFile, JSON.stringify({ ...settings, 'accessibility.verbosity.ordito': true }));
+		await writeFile(settingsFile, JSON.stringify({ ...settings, 'accessibility.verbosity.specsplice': true }));
 		await window.waitForFunction(() => document.querySelector('.specsplice-shell')!.getAttribute('aria-description')!.includes('Accessibility Help'));
 		const keybindingsFile = path.join(userData, 'User/keybindings.json');
 		await writeFile(keybindingsFile, JSON.stringify([{ key: 'ctrl+alt+shift+r', command: 'editor.action.accessibleView' }]));
