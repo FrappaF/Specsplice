@@ -27,9 +27,29 @@ async function revealSpecspliceAncestors(target: Locator) {
 	await target.waitFor();
 }
 
+/** Inspector sections are rendered on first selection, so a hidden target may not exist yet. */
+async function revealInspectorTabContaining(window: Page, target: Locator): Promise<void> {
+	if (await target.count()) { return; }
+	const tablists = window.locator('.specsplice-shell .specsplice-inspector-tabs > [role="tablist"]:visible');
+	for (const tablist of await tablists.all()) {
+		const tabs = await tablist.getByRole('tab').all();
+		let selectedIndex = -1;
+		for (const [index, tab] of tabs.entries()) {
+			if (await tab.getAttribute('aria-selected') === 'true') { selectedIndex = index; break; }
+		}
+		for (const [index, tab] of tabs.entries()) {
+			if (index === selectedIndex) { continue; }
+			await tab.click();
+			if (await target.count()) { return; }
+		}
+		if (selectedIndex >= 0) { await tabs[selectedIndex].click(); }
+	}
+}
+
 export async function revealSpecspliceButton(window: Page, name: string) {
 	const shell = window.locator('.specsplice-shell');
 	let button = shell.getByRole('button', { name, exact: true, includeHidden: true });
+	await revealInspectorTabContaining(window, button);
 	if (!await button.count()) {
 		if (name === 'Update Code') { await openCodeActions(window); }
 		else { await openProjectSection(window, 'Project Settings'); }
@@ -56,6 +76,7 @@ export async function closeCanvasActions(window: Page) {
 
 export async function revealSpecspliceText(window: Page, text: string) {
 	const target = window.locator('.specsplice-shell').getByText(text, { exact: true });
+	await revealInspectorTabContaining(window, target);
 	await revealSpecspliceAncestors(target);
 	// Decorated disclosures put their visible label in a span; retain the summary identity.
 	const summary = target.locator('xpath=ancestor-or-self::summary[1]');
