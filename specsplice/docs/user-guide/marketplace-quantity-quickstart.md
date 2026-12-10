@@ -6,11 +6,11 @@ Try six input cases first to see what the rule accepts. [Open the Marketplace br
 
 ## Set up the example
 
-These steps use Specsplice 0.3.1.
+These steps use Specsplice 0.3.2.
 
-1. Download the Linux x86-64, macOS Apple Silicon, or macOS Intel archive and follow the release's first-launch instructions. [Specsplice 0.3.1 downloads and checksums](https://github.com/FrappaF/Specsplice/releases/tag/v0.3.1)
+1. Download the Linux x86-64, macOS Apple Silicon, or macOS Intel archive and follow the release's first-launch instructions. [Specsplice 0.3.2 downloads and checksums](https://github.com/FrappaF/Specsplice/releases/tag/v0.3.2)
 2. Install Node.js 24.22.1 and select it in your terminal. `node --version` must print `v24.22.1`. Launch the preview from that terminal so its verification runner can use the same Node executable. [Node.js 24.22.1 downloads](https://nodejs.org/en/download/archive/v24.22.1)
-3. Extract the example ZIP to a writable location and keep the hidden `.ordito` folder. The project to open is `Specsplice-Example-Projects/07-marketplace-workshop/modules/quantity/limit-solution`. [Example projects for Specsplice 0.3.1](https://raw.githubusercontent.com/FrappaF/Specsplice/v0.3.1/specsplice/docs/user-guide/example-projects.zip)
+3. Extract the example ZIP to a writable location and keep the hidden `.ordito` folder. The project to open is `Specsplice-Example-Projects/07-marketplace-workshop/modules/quantity/limit-solution`. [Example projects for Specsplice 0.3.2](https://raw.githubusercontent.com/FrappaF/Specsplice/v0.3.2/specsplice/docs/user-guide/example-projects.zip)
 
 For the Linux archive, run this from the directory containing the extracted `Specsplice` folder.
 
