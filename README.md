@@ -12,7 +12,7 @@ Specsplice, formerly Ordito, uses the boundaries, contracts, and behavior you de
 
 ## Download the desktop preview
 
-**Specsplice 0.3.1** · [macOS Apple Silicon](https://github.com/FrappaF/Specsplice/releases/download/v0.3.1/Specsplice-0.3.1-macos-arm64.zip) · [macOS Intel](https://github.com/FrappaF/Specsplice/releases/download/v0.3.1/Specsplice-0.3.1-macos-x64.zip) · [Linux x86-64](https://github.com/FrappaF/Specsplice/releases/download/v0.3.1/Specsplice-0.3.1-linux-x64.tar.gz) · [SHA-256 checksums](https://github.com/FrappaF/Specsplice/releases/download/v0.3.1/SHA256SUMS) · [All releases](https://github.com/FrappaF/Specsplice/releases)
+**Specsplice 0.3.2** · [macOS Apple Silicon](https://github.com/FrappaF/Specsplice/releases/download/v0.3.2/Specsplice-0.3.2-macos-arm64.zip) · [macOS Intel](https://github.com/FrappaF/Specsplice/releases/download/v0.3.2/Specsplice-0.3.2-macos-x64.zip) · [Linux x86-64](https://github.com/FrappaF/Specsplice/releases/download/v0.3.2/Specsplice-0.3.2-linux-x64.tar.gz) · [SHA-256 checksums](https://github.com/FrappaF/Specsplice/releases/download/v0.3.2/SHA256SUMS) · [All releases](https://github.com/FrappaF/Specsplice/releases)
 
 - **macOS.** Unzip the archive, move `Specsplice.app` to Applications, and open it. The app is ad-hoc signed. macOS may require first-launch approval in **System Settings > Privacy & Security** because the app is currently distributed without Apple notarization.
 - **Linux.** Extract the archive and run `./Specsplice/specsplice` from the extraction directory. The portable app requires a host policy that allows the Electron sandbox.
@@ -20,7 +20,7 @@ Specsplice, formerly Ordito, uses the boundaries, contracts, and behavior you de
 
 ## Try Order Shop without an AI account
 
-1. Extract the [example projects ZIP](https://raw.githubusercontent.com/FrappaF/Specsplice/v0.3.1/specsplice/docs/user-guide/example-projects.zip). Keep the hidden `.ordito` folder with each project.
+1. Extract the [example projects ZIP](https://raw.githubusercontent.com/FrappaF/Specsplice/v0.3.2/specsplice/docs/user-guide/example-projects.zip). Keep the hidden `.ordito` folder with each project.
 2. In the desktop app, choose **Start a Project > Open Project** and select `Specsplice-Example-Projects/01-visual-workshop`. **Checkout Structure** opens in the **Order Shop** project.
 3. Select **Confirm Order** in the diagram to inspect its properties. Switch to **Checkout Flow** to follow approved and declined payments. Use **Fit Diagram** if you need to bring the whole view into frame.
 
@@ -86,6 +86,7 @@ To delegate a feature, connect an authenticated Codex or Claude Code CLI, select
 
 ## Documentation
 
+- [Release notes](CHANGELOG.md)
 - [User guide](specsplice/docs/user-guide/README.md) · [Offline HTML](specsplice/docs/user-guide/Specsplice-User-Guide.html) · [PDF](specsplice/docs/user-guide/Specsplice-User-Guide.pdf)
 - [Atlas of 16 diagrams](specsplice/docs/user-guide/README.md#part-iii---atlas-of-16-diagrams)
 - [Development guide](specsplice/docs/fork-development.md) · [Specsplice architecture](specsplice/docs/architecture.md)
