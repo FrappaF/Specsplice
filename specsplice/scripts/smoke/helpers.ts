@@ -19,7 +19,7 @@ async function revealSpecspliceAncestors(target: Locator) {
 			if (index === undefined) { continue; }
 			if (index < 0) { throw new Error('No accessible tab controls the hidden Specsplice panel.'); }
 			const list = ancestor.locator('xpath=../preceding-sibling::*[@role="tablist"][1]');
-			await list.getByRole('tab', { includeHidden: true }).nth(index).click();
+			await list.getByRole('tab', { includeHidden: true }).nth(index).press('Enter');
 		} else if (!await ancestor.evaluate(element => element instanceof HTMLDetailsElement && element.open)) {
 			await ancestor.locator(':scope > summary').press('Enter');
 		}
@@ -27,9 +27,36 @@ async function revealSpecspliceAncestors(target: Locator) {
 	await target.waitFor();
 }
 
+/** Inspector sections are rendered on first selection, so a hidden target may not exist yet. */
+async function revealInspectorTabContaining(window: Page, target: Locator): Promise<void> {
+	if (await target.count()) { return; }
+	const tablists = window.locator('.specsplice-shell .specsplice-inspector-tabs > [role="tablist"]:visible');
+	for (const tablist of await tablists.all()) {
+		const tabs = await tablist.getByRole('tab').all();
+		let selectedIndex = -1;
+		for (const [index, tab] of tabs.entries()) {
+			if (await tab.getAttribute('aria-selected') === 'true') { selectedIndex = index; break; }
+		}
+		let changed = false;
+		for (const [index, tab] of tabs.entries()) {
+			if (index === selectedIndex) { continue; }
+			const unrendered = await tab.evaluate(button => {
+				const panel = document.getElementById(button.getAttribute('aria-controls') ?? '');
+				return panel?.childNodes.length === 0;
+			});
+			if (!unrendered) { continue; }
+			await tab.press('Enter');
+			changed = true;
+			if (await target.count()) { return; }
+		}
+		if (changed && selectedIndex >= 0) { await tabs[selectedIndex].press('Enter'); }
+	}
+}
+
 export async function revealSpecspliceButton(window: Page, name: string) {
 	const shell = window.locator('.specsplice-shell');
 	let button = shell.getByRole('button', { name, exact: true, includeHidden: true });
+	await revealInspectorTabContaining(window, button);
 	if (!await button.count()) {
 		if (name === 'Update Code') { await openCodeActions(window); }
 		else { await openProjectSection(window, 'Project Settings'); }
@@ -56,6 +83,7 @@ export async function closeCanvasActions(window: Page) {
 
 export async function revealSpecspliceText(window: Page, text: string) {
 	const target = window.locator('.specsplice-shell').getByText(text, { exact: true });
+	await revealInspectorTabContaining(window, target);
 	await revealSpecspliceAncestors(target);
 	// Decorated disclosures put their visible label in a span; retain the summary identity.
 	const summary = target.locator('xpath=ancestor-or-self::summary[1]');
